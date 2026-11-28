@@ -1,0 +1,38 @@
+cat > TUCKER-CHANGES.md <<'EOF'
+# Scriptorium Customizations
+
+Modified by matucker on November 28, 2026.
+Distributed under the original GNU GPL v3 license.
+
+## Upstream
+https://github.com/GSSparks/bible-study-app
+
+## Branch strategy
+- main: Clean upstream source.
+- tucker-production: Tested customized production code.
+- update/*: Upstream integration and testing.
+
+## Local modifications
+- External Notes publishing API.
+- Read-only protection for externally published notes.
+- Scripture range matching and verse indicators.
+- Personal commentary popup improvements.
+- Automatic Passage pane selection.
+- Scripture hover preview marker correction.
+- Notes page refresh correction.
+- Configurable backend listening address.
+- Dependency lock file synchronization.
+
+## Local configuration
+SCRIPTORIUM_BIND_HOST controls the listening address.
+Credentials, databases, Bible modules and personal notes
+must remain outside version control.
+
+## Updates
+Never merge upstream directly into the running installation.
+Test upstream changes on a separate branch first.
+Back up the database before applying database migrations.
+Rebuild and deploy the frontend after approved updates.
+EOF
+
+git add TUCKER-CHANGES.md
