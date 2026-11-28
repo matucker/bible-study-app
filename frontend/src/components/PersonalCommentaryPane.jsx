@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import MarkdownContent from './MarkdownContent.jsx';
+import PublishedNoteContent from './PublishedNoteContent.jsx';
 import { Upload, Download, Pencil } from 'lucide-react';
 import { api } from '../api/client.js';
 
 export default function PersonalCommentaryPane({ reference, onNavigate, isLoggedIn = false }) {
   const [entry, setEntry] = useState(null);
+  const [matches, setMatches] = useState([]);
   const [loadingEntry, setLoadingEntry] = useState(false);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState('');
@@ -48,6 +50,16 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
       .finally(() => { if (!cancelled) setLoadingEntry(false); });
     return () => { cancelled = true; };
   }, [reference]);
+
+  useEffect(() => {
+    setMatches([]);
+    if (!reference || !isLoggedIn) return;
+    let cancelled = false;
+    api.getCommentaryMatches(reference).then(rows => {
+      if (!cancelled) setMatches(rows);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [reference, isLoggedIn, allEntries]);
 
   async function save() {
     if (!body.trim()) return;
@@ -234,10 +246,21 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
         ) : entry ? (
           <MarkdownContent className="markdown-body-page max-h-52 overflow-y-auto px-3 pb-3 text-sm text-pageText">{entry.bodyMd || ''}</MarkdownContent>
         ) : reference ? (
-          <p className="px-3 pb-3 text-xs text-pageMuted">No entry for this passage yet.</p>
+          <p className="px-3 pb-3 text-xs text-pageMuted">No directly editable entry for this verse.</p>
         ) : null}
       </div>
 
+      {matches.filter(n => n.id !== entry?.id).length > 0 && (
+        <div className="max-h-72 shrink-0 overflow-y-auto border-b border-pageBorder px-3 py-2">
+          {matches.filter(n => n.id !== entry?.id).map(n => (
+            <div key={n.id} className="mb-3">
+              <p className="text-xs font-medium">{n.title || n.reference}</p>
+              <p className="text-xs text-pageMuted">{n.reference}</p>
+              <PublishedNoteContent note={n} className="markdown-body-page" />
+            </div>
+          ))}
+        </div>
+      )}
       {/* ── All entries ──────────────────────────────────────────── */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="px-3 py-2">

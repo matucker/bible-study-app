@@ -1,6 +1,7 @@
 import { marked } from 'marked';
 import { prisma } from '../db/prisma.js';
 import { toOsis, splitOsisSequence } from './referenceParser.js';
+import { matchingNotes, chapterMarkers } from './referenceOverlap.mjs';
 
 /**
  * Personal modules are how saved word studies and text-connected
@@ -163,10 +164,19 @@ function osisOverlaps(aItem, bItem) {
 export async function listPersonalCommentaryEntryRefs(prefix, userId) {
   if (!userId) return [];
   const notes = await prisma.note.findMany({
-    where: { userId, tags: { has: 'personal-commentary' }, reference: { startsWith: prefix } },
+    where: { userId, tags: { has: 'personal-commentary' }, reference: { not: null } },
     select: { reference: true },
   });
-  return notes.map((n) => n.reference);
+  return chapterMarkers(notes, prefix, toOsis);
+}
+
+export async function listMatchingPersonalCommentary(reference, userId) {
+  if (!userId) return [];
+  const notes = await prisma.note.findMany({
+    where: { userId, tags: { has: 'personal-commentary' }, reference: { not: null } },
+    select: { id: true, reference: true, title: true, body: true, tags: true },
+  });
+  return matchingNotes(notes, reference, toOsis).map(note => ({ ...note, bodyMd: note.body }));
 }
 
 /** Fetches the personal commentary note for the given reference, or null.
@@ -175,7 +185,7 @@ export async function listPersonalCommentaryEntryRefs(prefix, userId) {
 export async function getPersonalCommentaryEntry(reference, userId) {
   if (!userId) return null;
   const note = await prisma.note.findFirst({
-    where: { userId, tags: { has: 'personal-commentary' }, reference },
+    where: { userId, tags: { has: 'personal-commentary' }, NOT: { tags: { has: 'tucker-notes-published' } }, reference },
   });
   if (!note) return null;
   return { ...note, bodyMd: note.body };
@@ -191,7 +201,7 @@ export async function upsertPersonalCommentaryEntry({ reference, title, bodyMd, 
     throw err;
   }
   const existing = await prisma.note.findFirst({
-    where: { userId, tags: { has: 'personal-commentary' }, reference },
+    where: { userId, tags: { has: 'personal-commentary' }, NOT: { tags: { has: 'tucker-notes-published' } }, reference },
   });
   if (existing) {
     const updated = await prisma.note.update({
@@ -222,7 +232,7 @@ export async function listAllPersonalCommentaryEntries(userId) {
 export async function exportPersonalCommentary(userId) {
   if (!userId) return '# My Commentary\n';
   const entries = await prisma.note.findMany({
-    where: { userId, tags: { has: 'personal-commentary' }, reference: { not: null } },
+    where: { userId, tags: { has: 'personal-commentary' }, NOT: { tags: { has: 'tucker-notes-published' } }, reference: { not: null } },
     orderBy: { reference: 'asc' },
   });
   if (entries.length === 0) return '# My Commentary\n\n*(No entries yet)*\n';

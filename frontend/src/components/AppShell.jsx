@@ -418,14 +418,17 @@ export default function AppShell({ auth }) {
             onOpenInCell={(ref) => openInPassages(null, ref)}
           />
         </div>
-        <div className={activeView === 'notes' ? 'h-full' : 'hidden'}>
+        {activeView === 'notes' && (
+          <div className="h-full">
           <NotesView
+            isActive={activeView === 'notes'}
             isLoggedIn={Boolean(auth.user)}
             onOpenInCell={(ref) => openInPassages(null, ref)}
             onOpenInBible={(ref) => openBiblePanel(ref, null)}
             bibleModule={defaultBibleModule}
           />
-        </div>
+          </div>
+        )}
         {activeView === 'fellows' && (
           <FellowsView isLoggedIn={Boolean(auth.user)} />
         )}

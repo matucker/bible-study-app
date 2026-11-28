@@ -168,6 +168,7 @@ notesRouter.put('/:id', async (req, res, next) => {
   try {
     const existing = await loadOwnedNote(req);
     if (!existing) return res.status(404).json({ error: 'not found' });
+    if (existing.tags.includes('tucker-notes-published')) return res.status(409).json({ error: 'Edit or unpublish this note through Tucker Network Notes.' });
     const { title, body, tags, reference, module, quote } = req.body;
     const data = {};
     if (title !== undefined) data.title = title;
@@ -186,6 +187,7 @@ notesRouter.delete('/:id', async (req, res, next) => {
   try {
     const existing = await loadOwnedNote(req);
     if (!existing) return res.status(404).json({ error: 'not found' });
+    if (existing.tags.includes('tucker-notes-published')) return res.status(409).json({ error: 'Edit or unpublish this note through Tucker Network Notes.' });
     await prisma.note.delete({ where: { id: req.params.id } });
     res.status(204).end();
   } catch (err) {

@@ -17,6 +17,7 @@ import { dictionaryRouter } from './routes/dictionary.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { wordStudyRouter } from './routes/wordStudy.js';
 import { personalModulesRouter } from './routes/personalModulesRouter.js';
+import { notesPublicationRouter } from './routes/notesPublicationRouter.js';
 import { phraseStudyRouter } from './routes/phraseStudy.js';
 import { authRouter } from './routes/auth.js';
 import { attachUser, blockUntilBootstrapped } from './middleware/auth.js';
@@ -155,6 +156,7 @@ export function createApp() {
   app.use('/api/dictionary', dictionaryRouter);
   app.use('/api/word-study', wordStudyRouter);
   app.use('/api/personal-modules', personalModulesRouter);
+  app.use('/api/notes-publication', notesPublicationRouter);
   app.use('/api/phrase-study', phraseStudyRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/branding', brandingRouter);

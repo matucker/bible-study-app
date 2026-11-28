@@ -141,6 +141,7 @@ export const api = {
   savePersonalModule: (payload) => request('/personal-modules/save', { method: 'POST', body: JSON.stringify(payload) }),
   listPersonalCommentaryRefs: (prefix) =>
     request(`/personal-modules/commentary-refs?${new URLSearchParams({ prefix })}`),
+  getCommentaryMatches: (reference) => request('/personal-modules/commentary-matches?'+new URLSearchParams({ reference })),
   getCommentaryEntry: (reference) => request(`/personal-modules/commentary-entry?reference=${encodeURIComponent(reference)}`),
   saveCommentaryNote: ({ reference, title, bodyMd }) =>
     request('/personal-modules/commentary-entry', { method: 'PUT', body: JSON.stringify({ reference, title, bodyMd }) }),

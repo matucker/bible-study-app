@@ -33,7 +33,7 @@ const FILTER_TABS = [
   { key: 'personal', label: 'Personal' },
 ];
 
-export default function NotesView({ isLoggedIn, onOpenInCell, onOpenInBible, bibleModule }) {
+export default function NotesView({ isActive, isLoggedIn, onOpenInCell, onOpenInBible, bibleModule }) {
   const [notes, setNotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
@@ -67,13 +67,12 @@ export default function NotesView({ isLoggedIn, onOpenInCell, onOpenInBible, bib
     }
   }
 
-  useEffect(() => { refresh(); }, []);
-
   useEffect(() => {
+    if (!isActive || !isLoggedIn) return;
     if (!search.trim()) { refresh(); return; }
     const t = setTimeout(() => refresh(search.trim()), 300);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, isActive, isLoggedIn]);
 
   const displayNotes = notes.filter((n) => {
     if (filter === 'bible') return isBibleRef(n.reference) && !n.fromAssistant;

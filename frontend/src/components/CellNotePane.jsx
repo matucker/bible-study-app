@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MDEditor from '@uiw/react-md-editor';
+import PublishedNoteContent from './PublishedNoteContent.jsx';
+const managed = n => (n?.tags || []).includes('tucker-notes-published');
 import { ChevronDown, Plus, Save, Trash2, Download } from 'lucide-react';
 import { api } from '../api/client.js';
 import '@uiw/react-md-editor/markdown-editor.css';
@@ -11,8 +13,9 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
   const [generalNotes, setGeneralNotes] = useState([]);
   const [passageNotes, setPassageNotes] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [matchedNotes, setMatchedNotes] = useState([]);
 
-  const [mode, setMode] = useState('notes'); // 'notes' | 'passage'
+  const [mode, setMode] = useState('passage'); // 'notes' | 'passage'
   const [selectedId, setSelectedId] = useState(null);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -93,7 +96,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
   function selectNote(id) {
     if (id === selectedId) return;
     flushIfDirty();
-    const note = [...generalNotes, ...passageNotes].find((n) => n.id === id);
+    const note = [...matchedNotes, ...generalNotes, ...passageNotes].find((n) => n.id === id);
     if (note) applyNote(note);
   }
 
@@ -122,13 +125,21 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
 
   // Auto-switch passage note when focusedReference changes (passage mode only, no unsaved changes)
   useEffect(() => {
-    if (mode !== 'passage' || !focusedReference) return;
+    setMatchedNotes([]);
+    if (mode !== 'passage' || !focusedReference || !isLoggedIn) return;
     if (dirtyRef.current) return; // don't interrupt mid-edit
-    const match = passageNotes.find((n) => n.reference === focusedReference);
-    if (match && match.id !== selectedIdRef.current) applyNote(match);
-    else if (!match && selectedIdRef.current) clearNote();
+    let cancelled = false;
+    api.getCommentaryMatches(focusedReference).then(matches => {
+      if (cancelled || dirtyRef.current) return;
+      setMatchedNotes(matches);
+      const current = matches.find(n => n.id === selectedIdRef.current);
+      const match = current || matches[0];
+      if (match && (match.id !== selectedIdRef.current || managed(match))) applyNote(match);
+      else if (!match && selectedIdRef.current) clearNote();
+    }).catch(e => { if (!cancelled) setError(e.message); });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusedReference, passageNotes, mode]);
+  }, [focusedReference, passageNotes, mode, isLoggedIn]);
 
   // ── Unmount flush ──────────────────────────────────────────────────────────
 
@@ -209,7 +220,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
     try {
       let created;
       if (mode === 'passage' && focusedReference) {
-        const existing = passageNotes.find((n) => n.reference === focusedReference);
+        const existing = passageNotes.find((n) => n.reference === focusedReference && !managed(n));
         if (existing) { applyNote(existing); return; }
         created = await api.createNote({
           reference: focusedReference,
@@ -254,7 +265,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
 
   // ── Filtered list for selector ─────────────────────────────────────────────
 
-  const activeNotes = mode === 'passage' ? passageNotes : generalNotes;
+  const activeNotes = mode === 'passage' ? [...matchedNotes, ...passageNotes.filter(n => !matchedNotes.some(m => m.id === n.id))] : generalNotes;
 
   const filteredNotes = useMemo(() => {
     const q = search.toLowerCase();
@@ -267,7 +278,8 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
     });
   }, [activeNotes, search]);
 
-  const selectedNote = [...generalNotes, ...passageNotes].find((n) => n.id === selectedId);
+  const selectedNote = [...matchedNotes, ...generalNotes, ...passageNotes].find((n) => n.id === selectedId);
+  const readOnly = managed(selectedNote);
   const selectorLabel = selectedNote
     ? (mode === 'passage'
         ? selectedNote.reference || selectedNote.title || 'Untitled'
@@ -347,7 +359,8 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
                       )}
                     </div>
                     <button
-                      onClick={(e) => { e.stopPropagation(); deleteNote(n.id); }}
+                      disabled={managed(n)}
+                      onClick={(e) => { e.stopPropagation(); if (!managed(n)) deleteNote(n.id); }}
                       className="shrink-0 rounded p-0.5 text-muted opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
                       title="Delete"
                     >
@@ -371,7 +384,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
         </button>
         <button
           onClick={handleManualSave}
-          disabled={!selectedId || !dirty || saving}
+          disabled={!selectedId || !dirty || saving || readOnly}
           title="Save now"
           className={`flex h-7 items-center gap-1 rounded px-2 text-xs transition-colors ${
             saving ? 'text-brass' : dirty ? 'text-brass hover:bg-verdigris/20' : 'text-muted/40'
@@ -395,6 +408,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
           <input
             value={title}
             onChange={handleTitleChange}
+            readOnly={readOnly}
             placeholder="Untitled note…"
             className="w-full bg-transparent text-sm font-medium text-parchment placeholder:text-muted focus:outline-none"
           />
@@ -421,7 +435,12 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
           )}
 
           {selectedId && (
-            <MDEditor value={body} onChange={handleBodyChange} height="100%" preview="edit" />
+            readOnly ? (
+              <div className="h-full overflow-y-auto px-4 py-3">
+                <p className="mb-2 text-xs text-pageMuted">Published from Tucker Network Notes. Edit the original there.</p>
+                <PublishedNoteContent note={{...selectedNote, body, bodyMd: body}} className="markdown-body-page" />
+              </div>
+            ) : <MDEditor value={body} onChange={handleBodyChange} height="100%" preview="edit" />
           )}
         </div>
       </div>

@@ -37,9 +37,11 @@ function NotePreviewCard({ reference, rect, onEdit, onMouseEnter, onMouseLeave }
 
   useEffect(() => {
     setEntry(null);
-    api.getCommentaryEntry(reference)
-      .then((e) => setEntry(e || false))
-      .catch(() => setEntry(false));
+    let cancelled = false;
+    api.getCommentaryMatches(reference)
+      .then(rows => { if (!cancelled) setEntry(rows.length ? rows : false); })
+      .catch(() => { if (!cancelled) setEntry(false); });
+    return () => { cancelled = true; };
   }, [reference]);
 
   const spaceBelow = window.innerHeight - rect.bottom;
@@ -56,7 +58,7 @@ function NotePreviewCard({ reference, rect, onEdit, onMouseEnter, onMouseLeave }
 
   if (entry === false) return null;
 
-  const preview = entry ? stripMarkdown(entry.bodyMd || '').slice(0, 300) : null;
+
 
   return createPortal(
     <div
@@ -70,18 +72,17 @@ function NotePreviewCard({ reference, rect, onEdit, onMouseEnter, onMouseLeave }
         <p className="text-xs text-muted">Loading…</p>
       ) : (
         <>
-          {entry.title && (
-            <p className="mb-1 text-sm font-medium text-parchment">{entry.title}</p>
-          )}
-          {preview && (
-            <p className="line-clamp-4 text-sm leading-relaxed text-parchment/80">
-              {preview}
-              {(entry.bodyMd || '').length > 300 && <span className="text-muted"> …</span>}
-            </p>
-          )}
+          {entry.map(note => {
+            const preview = stripMarkdown((note.bodyMd || '').replace(/<[^>]*>/g, '')).slice(0, 300);
+            return <div key={note.id} className="mb-2">
+              <p className="text-xs text-muted">{note.reference}</p>
+              {note.title && <p className="text-sm font-medium text-parchment">{note.title}</p>}
+              <p className="line-clamp-4 text-sm text-parchment/80">{preview}</p>
+            </div>;
+          })}
           <div className="mt-2.5 border-t border-rule/50 pt-2">
             <button onClick={onEdit} className="text-xs text-muted hover:text-brass">
-              Edit →
+              Edit verse note →
             </button>
           </div>
         </>
