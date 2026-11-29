@@ -7,7 +7,7 @@ Distributed under the original GNU GPL v3 license.
 https://github.com/GSSparks/bible-study-app
 
 ## Branch strategy
-- main: Clean upstream source.
+- main: Historical fork branch; not used for deployment. Track the original developer through upstream/main directly.
 - tucker-production: Tested customized production code.
 - update/*: Upstream integration and testing.
 
@@ -18,7 +18,7 @@ https://github.com/GSSparks/bible-study-app
 - Personal commentary popup improvements.
 - Automatic Passage pane selection.
 - Scripture hover preview marker correction.
-- Notes page refresh correction.
+- Notes page refresh: upstream official fix adopted in November 2026.
 - Configurable backend listening address.
 - Dependency lock file synchronization.
 
@@ -32,3 +32,18 @@ Never merge upstream directly into the running installation.
 Test upstream changes on a separate branch first.
 Back up the database before applying database migrations.
 Rebuild and deploy the frontend after approved updates.
+
+## Production update runbook
+The project was renamed ScriptKata upstream. Existing service and installation paths remain unchanged.
+
+1. Fetch upstream and origin; review incoming commits, dependencies, security fixes and migrations. Do not merge upstream in the live checkout.
+2. Create an update/* branch in a separate worktree from current tucker-production. Merge upstream/main with a merge commit to preserve ancestry. Review conflicts and all custom changes relative to upstream.
+3. Synchronize lockfiles without unnecessary major upgrades. Install with npm ci, audit production dependencies, build the frontend and validate/generate Prisma client.
+4. Test migrations on a protected database copy with dedicated credentials. Never run destructive backend tests on production or a copy intended for data preservation checks. Use independent storage, a separate session secret, a loopback test port and SSH forwarding. Disable live Notes transfers or use a local mock. Never commit temporary test changes or credentials.
+5. Review Bible reading, commentary, range indicators, popups, hover previews, Notes refresh and publication operations. Record untested functionality.
+6. Commit and push the update branch; open a PR targeting tucker-production and merge using a merge commit after review. The branch ruleset requires a PR and blocks force pushes and deletion.
+7. Verify the merged tree equals the tested tree. Stage tested dependencies and build artifacts or reinstall from approved lockfiles. Stop the service; create a fresh private database dump and retain previous commit, configuration, dependencies and frontend. Fast-forward the live checkout. Deploy frontend using the checked-in helper for existing installations or its install_build function with verified output. Verify the actual production database connection before prisma migrate deploy; check migrate status. Restart and verify health and logs. Never use prisma migrate reset on production.
+8. Keep the rollback backup. If deployment fails, stop and diagnose. A database rollback requires coordinated restoration of matching code, dependencies and database; it may discard newer writes. Do not blindly reset or restore. Remove only confirmed disposable test resources after successful deployment.
+
+## November 2026 integration
+Upstream 54b0fe7 integrated in PR #1 (production merge d6d8ed6). All five new migrations passed on an isolated database copy and production; production health returned OK. Both production dependency audits reported zero vulnerabilities at testing time. Eight browser acceptance checks passed on the isolated instance. New Notes publish/update/unpublish was not retested on this release; existing published commentary was verified. The live transfer implementation was retained unchanged. Automated backend tests were not run.
