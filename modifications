@@ -47,3 +47,6 @@ The project was renamed ScriptKata upstream. Existing service and installation p
 
 ## November 2026 integration
 Upstream 54b0fe7 integrated in PR #1 (production merge d6d8ed6). All five new migrations passed on an isolated database copy and production; production health returned OK. Both production dependency audits reported zero vulnerabilities at testing time. Eight browser acceptance checks passed on the isolated instance. New Notes publish/update/unpublish was not retested on this release; existing published commentary was verified. The live transfer implementation was retained unchanged. Automated backend tests were not run.
+
+## Update helper
+Run `bash scripts/prepare-update.sh --check` from the production checkout to fetch and list incoming upstream changes. Run `bash scripts/prepare-update.sh --prepare` to create a timestamped isolated worktree, attempt the merge, install/audit dependencies and build/validate. It stops on conflicts, audit failures or build errors; review and resolve those in the new worktree. It never commits, pushes, migrates databases or deploys. Database/runtime testing and approval still apply. Package commands use a temporary home and invalid database URL; this is not a security sandbox. Review incoming code before running preparation.
