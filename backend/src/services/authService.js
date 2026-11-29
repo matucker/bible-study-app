@@ -160,6 +160,16 @@ export async function createUser({ username, password, role = 'user' }) {
     throw err;
   }
 
+  const maxUsers = parseInt(process.env.MAX_USERS ?? '0', 10);
+  if (maxUsers > 0) {
+    const count = await prisma.user.count();
+    if (count >= maxUsers) {
+      const err = new Error(`This instance is limited to ${maxUsers} user${maxUsers === 1 ? '' : 's'}.`);
+      err.status = 403;
+      throw err;
+    }
+  }
+
   const passwordHash = await hashPassword(password);
   try {
     return await prisma.user.create({
@@ -198,7 +208,7 @@ export async function verifyLogin({ username, password }) {
 const MAX_DISPLAY_NAME_LENGTH = 50;
 const MAX_BIO_LENGTH = 300;
 
-export async function updateProfile({ userId, displayName, bio }) {
+export async function updateProfile({ userId, displayName, bio, aiOptOut }) {
   const data = {};
   if (displayName !== undefined) {
     const trimmed = displayName?.trim() || null;
@@ -218,10 +228,13 @@ export async function updateProfile({ userId, displayName, bio }) {
     }
     data.bio = trimmed;
   }
+  if (aiOptOut !== undefined) {
+    data.aiOptOut = Boolean(aiOptOut);
+  }
   return prisma.user.update({
     where: { id: userId },
     data,
-    select: { id: true, username: true, role: true, displayName: true, bio: true },
+    select: { id: true, username: true, role: true, displayName: true, bio: true, aiOptOut: true },
   });
 }
 

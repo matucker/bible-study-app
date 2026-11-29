@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api/client.js';
-import { getAdjacentChapter } from '../utils/bibleBooks.js';
+import { getAdjacentChapter, BIBLE_BOOKS } from '../utils/bibleBooks.js';
 import { parseVerseTokens, collectStrongsKeys } from '../utils/parseInterlinear.js';
 import { annotateCodexRefs } from '../utils/codexAnnotate.js';
 import VerseCommentaryEditor from './VerseCommentaryEditor.jsx';
 import ShareFindingModal from './ShareFindingModal.jsx';
+
+const BOOK_BY_OSIS = Object.fromEntries(BIBLE_BOOKS.map((b) => [b.osis, b]));
 
 // Shared across all ReaderPane instances — fetched once, then reused.
 let _codexEntriesCache = null;
@@ -51,6 +53,7 @@ function groupVerses(verses) {
       prev &&
       prev.bibleBookShortTitle === v.bibleBookShortTitle &&
       prev.chapter === v.chapter;
+    const sameBook = prev && prev.bibleBookShortTitle === v.bibleBookShortTitle;
     const contiguous =
       sameChapter && Number(v.absoluteVerseNr) === Number(prev.absoluteVerseNr) + 1;
     const hasTitles = v.titles && v.titles.length > 0;
@@ -58,7 +61,9 @@ function groupVerses(verses) {
       segments.push({
         key: `${v.bibleBookShortTitle}-${v.chapter}-${v.verseNr}`,
         showHeader: !sameChapter,
-        header: `${v.bibleBookShortTitle} ${v.chapter}`,
+        showBookTitle: !sameBook && Number(v.chapter) === 1,
+        bookOsis: v.bibleBookShortTitle,
+        chapter: Number(v.chapter),
         sectionTitles: hasTitles ? v.titles : [],
         verses: [],
       });
@@ -143,6 +148,7 @@ export default function ReaderPane({
   interlinearMode: interlinearModeProp,
   onInterlinearToggle,
   onSearchTopical,
+  secondary = false,
 }) {
   const [verses, setVerses] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -408,7 +414,7 @@ export default function ReaderPane({
     if (!el) return;
     pendingScroll.current = false;
     programmaticActive.current = true;
-    lastEmittedKey.current = null;
+    lastEmittedKey.current = focusedVerseKey;
     scrollEmittedRefs.current.clear();
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     setTimeout(() => { programmaticActive.current = false; }, 600);
@@ -496,8 +502,10 @@ export default function ReaderPane({
       lastEmittedKey.current = verseKey;
       const parts = verseKey.split('-');
       const refString = `${parts.slice(0, -2).join('-')} ${parts[parts.length - 2]}:${parts[parts.length - 1]}`;
-      scrollEmittedRefs.current.add(refString);
-      emit(refString);
+      if (!secondary) {
+        scrollEmittedRefs.current.add(refString);
+        emit(refString);
+      }
       setFocusedVerseKey(verseKey);
     }
 
@@ -523,7 +531,7 @@ export default function ReaderPane({
       if (c) c.removeEventListener('scroll', onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [focusMode, onNavigate, onScrollNavigate]);
+  }, [focusMode, onNavigate, onScrollNavigate, secondary]);
 
   // ── scroll position compensation after prepend / trim ───────────────────
   // Runs synchronously after commit so the correction is invisible to the user.
@@ -853,11 +861,25 @@ export default function ReaderPane({
           onMouseUp={handleContentMouseUp}
           onContextMenu={handleContextMenu}
         >
-          {segments.map((seg) => (
+          {segments.map((seg, segIdx) => {
+            const bookInfo = BOOK_BY_OSIS[seg.bookOsis];
+            return (
             <div key={seg.key}>
+              {seg.showBookTitle && (
+                <div className={['mb-2 text-center', segIdx === 0 ? 'mt-2' : 'mt-12'].join(' ')}>
+                  <p className="mb-1 font-sans text-label uppercase tracking-widest text-pageMuted">
+                    {bookInfo?.testament === 'NT' ? 'New Testament' : 'Old Testament'}
+                  </p>
+                  <h1 className="font-display text-3xl text-pageText">{bookInfo?.name ?? seg.bookOsis}</h1>
+                  <div className="mx-auto mt-3 h-px w-16 bg-pageBorder" />
+                </div>
+              )}
               {seg.showHeader && (
-                <h2 className="mb-1 mt-4 border-t border-pageBorder pt-4 font-sans text-xs uppercase tracking-wide text-verdigris first:mt-0 first:border-t-0 first:pt-0">
-                  {seg.header}
+                <h2 className={[
+                  'mb-3 font-sans text-label uppercase tracking-widest text-pageMuted',
+                  seg.showBookTitle ? 'mt-4' : segIdx === 0 ? 'mt-0' : 'mt-10 border-t border-pageBorder pt-6',
+                ].join(' ')}>
+                  Chapter {seg.chapter}
                 </h2>
               )}
               {seg.sectionTitles.length > 0 && (
@@ -894,12 +916,12 @@ export default function ReaderPane({
                             <span key={ti} className="inline-flex flex-col items-center gap-0.5 text-center">
                               <span className="font-display text-sm leading-snug text-pageText">{tok.word}</span>
                               <button
-                                className="font-mono text-[10px] leading-none text-verdigris hover:text-brass"
+                                className="font-mono text-micro leading-none text-verdigris hover:text-brass"
                                 onClick={(e) => { e.stopPropagation(); onStrongsClick?.(tok.strong, e, tok.morph, tok.word, module); }}
                               >
                                 {tok.strong.split(',')[0]}
                               </button>
-                              <span className="text-[10px] leading-none italic text-pageMuted">
+                              <span className="text-micro leading-none italic text-pageMuted">
                                 {strongsCache.get(tok.strong.split(',')[0]) ?? '…'}
                               </span>
                             </span>
@@ -944,7 +966,7 @@ export default function ReaderPane({
                 </p>
               )}
             </div>
-          ))}
+          ); })}
         </div>
       )}
 
@@ -1015,7 +1037,7 @@ export default function ReaderPane({
             {/* Footer: verse ref */}
             {contextMenu.verseRef && (
               <div className="border-t border-rule px-2.5 py-1">
-                <span className="font-mono text-[10px] text-muted">{contextMenu.verseRef}</span>
+                <span className="font-mono text-micro text-muted">{contextMenu.verseRef}</span>
               </div>
             )}
           </div>
@@ -1058,12 +1080,12 @@ export default function ReaderPane({
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="max-w-[200px] truncate px-1 font-mono text-[10px] text-muted">
+            <span className="max-w-[200px] truncate px-1 font-mono text-micro text-muted">
               "{phraseSelection.text}"
             </span>
             <div className="h-4 w-px bg-rule" />
             {phraseSelection.strongsSequence.length > 0 && (
-              <div className="flex rounded border border-rule text-[10px]">
+              <div className="flex rounded border border-rule text-micro">
                 <button
                   onClick={() => setCodexStudyType('english')}
                   className={`px-2 py-0.5 ${codexStudyType === 'english' ? 'bg-brass text-ink' : 'text-muted hover:text-parchment'}`}
