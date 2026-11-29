@@ -33,7 +33,7 @@ const FILTER_TABS = [
   { key: 'personal', label: 'Personal' },
 ];
 
-export default function NotesView({ isActive, isLoggedIn, onOpenInCell, onOpenInBible, bibleModule }) {
+export default function NotesView({ isLoggedIn, onOpenInCell, onOpenInBible, bibleModule, isActive }) {
   const [notes, setNotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
@@ -67,12 +67,15 @@ export default function NotesView({ isActive, isLoggedIn, onOpenInCell, onOpenIn
     }
   }
 
+  useEffect(() => { refresh(); }, []);
+
+  useEffect(() => { if (isActive) refresh(); }, [isActive]);
+
   useEffect(() => {
-    if (!isActive || !isLoggedIn) return;
     if (!search.trim()) { refresh(); return; }
     const t = setTimeout(() => refresh(search.trim()), 300);
     return () => clearTimeout(t);
-  }, [search, isActive, isLoggedIn]);
+  }, [search]);
 
   const displayNotes = notes.filter((n) => {
     if (filter === 'bible') return isBibleRef(n.reference) && !n.fromAssistant;
@@ -194,7 +197,7 @@ export default function NotesView({ isActive, isLoggedIn, onOpenInCell, onOpenIn
             New
           </button>
           </div>
-          <p className="mt-0.5 font-ui text-[10px] uppercase tracking-widest text-muted">Personal Study Notes</p>
+          <p className="mt-0.5 font-sans text-micro uppercase tracking-widest text-muted">Personal Study Notes</p>
         </div>
 
         {/* Search */}
@@ -224,7 +227,7 @@ export default function NotesView({ isActive, isLoggedIn, onOpenInCell, onOpenIn
             <button
               key={key}
               onClick={() => setFilter(key)}
-              className={`flex-1 py-2 font-ui text-xs transition-colors ${
+              className={`flex-1 py-2 font-sans text-xs transition-colors ${
                 filter === key
                   ? 'border-b-2 border-brass text-brass'
                   : 'text-muted hover:text-parchment'
@@ -238,9 +241,9 @@ export default function NotesView({ isActive, isLoggedIn, onOpenInCell, onOpenIn
         {/* Note list */}
         <div className="min-h-0 flex-1 overflow-y-auto py-1">
           {loading ? (
-            <p className="px-4 py-2 text-xs text-muted">Loading…</p>
+            <p className="px-3 py-2 text-xs text-muted">Loading…</p>
           ) : displayNotes.length === 0 ? (
-            <p className="px-4 py-4 text-xs leading-relaxed text-muted">
+            <p className="px-3 py-4 text-xs leading-relaxed text-muted">
               {filter !== 'all'
                 ? 'No notes in this category.'
                 : search
@@ -255,18 +258,18 @@ export default function NotesView({ isActive, isLoggedIn, onOpenInCell, onOpenIn
                 <button
                   key={n.id}
                   onClick={() => { setSelectedId(n.id); setEditingId(null); setMobileShowDetail(true); }}
-                  className={`w-full border-l-2 px-4 py-2.5 text-left transition-colors ${
+                  className={`w-full px-3 py-1.5 text-left transition-colors ${
                     active
-                      ? 'border-brass bg-ink/50 text-brass'
-                      : 'border-transparent text-parchment/80 hover:bg-ink/30 hover:text-parchment'
+                      ? 'bg-verdigris/20 text-brass'
+                      : 'text-parchment/80 hover:bg-ink/40 hover:text-parchment'
                   }`}
                 >
                   <p className="truncate text-sm">{title}</p>
                   {isBibleRef(n.reference) && (
-                    <p className="mt-0.5 font-mono text-[10px] text-muted">{n.reference}</p>
+                    <p className="mt-0.5 font-mono text-micro text-muted">{n.reference}</p>
                   )}
                   {n.fromAssistant && (
-                    <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted">
+                    <p className="mt-0.5 flex items-center gap-1 text-micro text-muted">
                       <Bot size={9} />
                       AI generated
                     </p>
@@ -360,7 +363,7 @@ function NoteViewer({ note, onEdit, onDelete, onOpenInCell, onNavigate, onNaviga
                 <span className="font-mono text-xs text-pageMuted">{note.reference}</span>
               )}
               {note.fromAssistant && (
-                <span className="flex items-center gap-1 font-ui text-xs text-pageMuted">
+                <span className="flex items-center gap-1 font-sans text-xs text-pageMuted">
                   <Bot size={10} /> AI generated
                 </span>
               )}

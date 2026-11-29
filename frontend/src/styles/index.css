@@ -2,6 +2,90 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── Design-token CSS custom properties ───────────────────────────────────────
+   Values are space-separated RGB channels (e.g. "13 27 41") so Tailwind's
+   opacity modifier syntax (bg-ink/50) works via rgb(var(--color-ink) / 0.5). */
+:root {
+  /* Default theme: Classic — dark navy & gold */
+  --color-ink:         13 27 41;
+  --color-panel:       26 38 52;
+  --color-rule:        45 55 69;
+  --color-parchment:   245 244 241;
+  --color-muted:       139 143 152;
+  --color-brass:       232 164 65;
+  --color-verdigris:   63 113 104;
+  --color-page:        237 230 211;
+  --color-page-text:   43 38 32;
+  --color-page-muted:  107 97 82;
+  --color-page-accent: 150 114 28;
+  --color-page-border: 207 195 163;
+
+  /* Font families — overridden at runtime by theme/font settings */
+  --font-display: Inter, system-ui, sans-serif;
+  --font-heading: "Space Grotesk", system-ui, sans-serif;
+  --font-ui:      Inter, system-ui, sans-serif;
+}
+
+/* Ember — dark ink & seal red (passionate) */
+[data-theme="ember"] {
+  --color-ink:         21 23 28;
+  --color-panel:       30 32 39;
+  --color-rule:        46 48 56;
+  --color-parchment:   246 245 241;
+  --color-muted:       90 95 105;
+  --color-brass:       194 59 34;
+  --color-verdigris:   46 107 79;
+  --color-page:        240 237 229;
+  --color-page-text:   21 23 28;
+  --color-page-muted:  90 95 105;
+  --color-page-accent: 163 46 22;
+  --color-page-border: 212 207 198;
+}
+
+/* Vesper — warm sepia & amber */
+[data-theme="vesper"] {
+  --color-ink:       20 13 7;
+  --color-panel:     30 20 12;
+  --color-rule:      50 37 24;
+  --color-parchment: 247 243 236;
+  --color-muted:     155 144 125;
+  --color-brass:     212 157 60;
+  --color-verdigris: 110 85 55;
+}
+
+/* Aegean — deep ocean & teal */
+[data-theme="aegean"] {
+  --color-ink:         8 20 36;
+  --color-panel:       14 28 50;
+  --color-rule:        25 44 72;
+  --color-parchment:   240 244 248;
+  --color-muted:       120 140 165;
+  --color-brass:       56 178 172;
+  --color-verdigris:   44 122 123;
+  --color-page-accent: 56 130 125;
+}
+
+/* Codex — charcoal & crimson */
+[data-theme="codex"] {
+  --color-ink:       13 13 18;
+  --color-panel:     22 22 32;
+  --color-rule:      37 37 50;
+  --color-muted:     155 155 165;
+  --color-brass:     192 57 43;
+  --color-verdigris: 139 75 98;
+}
+
+/* Gruvbox — earthy dark & yellow */
+[data-theme="gruvbox"] {
+  --color-ink:       29 32 33;
+  --color-panel:     40 40 40;
+  --color-rule:      60 56 54;
+  --color-parchment: 235 219 178;
+  --color-muted:     146 131 116;
+  --color-brass:     250 189 47;
+  --color-verdigris: 104 157 106;
+}
+
 /* ── MDEditor cream theme ────────────────────────────────────────────────────
    Override the editor's GitHub-palette CSS variables at the .w-md-editor
    level so all instances — editor/toolbar/preview — use the warm cream page
@@ -18,7 +102,7 @@
   --color-fg-muted:       #6B5E4E;
   --color-fg-subtle:      #7A6D5F;
   --color-neutral-muted:  rgba(100, 82, 60, 0.1);
-  --color-accent-fg:      #97721C;   /* brass */
+  --color-accent-fg:      #A32E16;   /* seal red */
   border-color: #C8BFA8 !important;
 }
 
@@ -29,15 +113,15 @@
    the background we actually want. */
 .wmde-markdown {
   background-color: transparent !important;
-  font-family: "Source Serif 4", Georgia, serif;
+  font-family: theme('fontFamily.display');
 }
 
 /* Study notes and other markdown content on parchment reading surfaces —
    match the serif font and page text color used by the Bible passage text
    in the same panels so the two feel typographically unified. */
 [data-color-mode='light'] .wmde-markdown {
-  font-family: "Source Serif 4", Georgia, serif;
-  color: #2B2620;
+  font-family: theme('fontFamily.display');
+  color: theme('colors.pageText');
   line-height: 1.75;
 }
 
@@ -124,7 +208,7 @@
 /* Paragraph-level section headings produced by SWORD modules (e.g. ISBE). */
 .dict-section-heading {
   font-family: theme('fontFamily.sans');
-  font-size: 0.875rem;
+  font-size: theme('fontSize.sm');
   font-weight: 600;
   color: theme('colors.pageAccent');
   margin-top: 1.25rem;
@@ -145,10 +229,8 @@
 }
 
 /* SWORD marks words of Christ with this class (confirmed from real
-   module output) — now that verse content's wrapping <div> is flattened
-   to an inline <span> instead of being dropped raw into the DOM, this
-   is renderable. Reads naturally now that reading surfaces use a light
-   page background instead of the dark app chrome. */
+   module output) — deliberately outside the design token palette: this
+   is the conventional red-letter Bible color, not a UI accent. */
 .sword-quote-jesus {
   color: #a3382f;
 }
@@ -214,21 +296,23 @@
    The word itself is untouched so Strong's clicks work normally. */
 .codex-ref-marker {
   cursor: pointer;
-  color: rgba(232, 164, 65, 0.55);
+  color: color-mix(in srgb, theme('colors.brass') 55%, transparent);
   font-size: 0.6em;
   font-weight: 600;
   margin-left: 0.5px;
   user-select: none;
 }
 .codex-ref-marker:hover {
-  color: #E8A441;
+  color: theme('colors.brass');
 }
 
 /* Basic markdown styling for the study assistant's replies — no
    typography plugin installed, so these are the minimal rules needed
    for headings/lists/code/bold to actually look different from
-   paragraph text instead of rendering as plain, undifferentiated text. */
-.markdown-body { font-family: "Source Serif 4", Georgia, serif; }
+   paragraph text instead of rendering as plain, undifferentiated text.
+   Heading sizes form a condensed scale (h1 ≈ 1.05rem … h5 ≈ 0.8rem) so
+   AI responses don't blow out the available panel height. */
+.markdown-body { font-family: theme('fontFamily.display'); }
 .markdown-body :first-child { margin-top: 0; }
 .markdown-body :last-child { margin-bottom: 0; }
 .markdown-body h1,
@@ -244,7 +328,7 @@
 }
 .markdown-body h1 { font-size: 1.05rem; }
 .markdown-body h2 { font-size: 0.95rem; }
-.markdown-body h3 { font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.03em; }
+.markdown-body h3 { font-size: theme('fontSize.sm'); text-transform: uppercase; letter-spacing: 0.03em; }
 .markdown-body h4 { font-size: 0.825rem; font-style: italic; }
 .markdown-body h5 { font-size: 0.8rem; }
 .markdown-body p { margin: 0.5em 0; line-height: 1.6; }
@@ -349,7 +433,7 @@
 }
 .markdown-body.markdown-body-page table {
   width: 100%;
-  font-size: 0.875rem;
+  font-size: theme('fontSize.sm');
 }
 .markdown-body.markdown-body-page th,
 .markdown-body.markdown-body-page td {
@@ -428,29 +512,29 @@
   filter: sepia(40%) brightness(0.84) saturate(0.85);
 }
 .leaflet-control-zoom a {
-  background: #1a2d40 !important;
-  color: #d4cebf !important;
-  border-color: #2a3d52 !important;
+  background: #1E2027 !important;
+  color: #F6F5F1 !important;
+  border-color: #2E3038 !important;
 }
 .leaflet-control-zoom a:hover {
-  background: #253c52 !important;
+  background: #2E3038 !important;
   color: #E8A441 !important;
 }
 .leaflet-control-attribution {
-  background: rgba(13, 27, 41, 0.75) !important;
-  color: #6b7b8a !important;
-  font-size: 9px !important;
+  background: rgba(21, 23, 28, 0.75) !important;
+  color: #5A5F69 !important;
+  font-size: theme('fontSize.nano') !important;
 }
 .leaflet-control-attribution a {
-  color: #6b7b8a !important;
+  color: #5A5F69 !important;
 }
 /* Popup base */
 .leaflet-popup-content-wrapper {
-  background: #1a2d40;
-  border: 1px solid #2a3d52;
+  background: #1E2027;
+  border: 1px solid #2E3038;
   border-radius: 8px;
   box-shadow: 0 4px 24px rgba(0,0,0,0.5);
-  color: #d4cebf;
+  color: #F6F5F1;
   padding: 0;
 }
 .leaflet-popup-content {
@@ -458,28 +542,28 @@
   padding: 12px 14px;
 }
 .leaflet-popup-tip {
-  background: #1a2d40;
+  background: #1E2027;
 }
 .leaflet-popup-close-button {
-  color: #6b7b8a !important;
+  color: #5A5F69 !important;
   padding: 6px 8px !important;
 }
 .leaflet-popup-close-button:hover {
-  color: #d4cebf !important;
+  color: #F6F5F1 !important;
   background: transparent !important;
 }
 /* Tooltip */
 .leaflet-tooltip {
-  background: rgba(13, 27, 41, 0.9) !important;
-  border: 1px solid #2a3d52 !important;
-  color: #d4cebf !important;
+  background: rgba(21, 23, 28, 0.9) !important;
+  border: 1px solid #2E3038 !important;
+  color: #F6F5F1 !important;
   font-family: theme('fontFamily.sans') !important;
-  font-size: 11px !important;
+  font-size: theme('fontSize.label') !important;
   box-shadow: 0 2px 8px rgba(0,0,0,0.4) !important;
   border-radius: 4px !important;
   padding: 3px 8px !important;
 }
 .leaflet-tooltip::before {
-  border-top-color: #2a3d52 !important;
-  border-bottom-color: #2a3d52 !important;
+  border-top-color: #2E3038 !important;
+  border-bottom-color: #2E3038 !important;
 }
