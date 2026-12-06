@@ -3,6 +3,38 @@ import { describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client.js';
 import ReaderPane from '../components/ReaderPane.jsx';
 
+it('steps to the adjacent verse even for a large wheel delta', async () => {
+  const verses = [15, 16, 17, 18, 19].map((verseNr) => ({
+    bibleBookShortTitle: 'John', chapter: 3, verseNr, content: `Test verse ${verseNr}`,
+  }));
+  const passage = vi.spyOn(api, 'getPassage').mockImplementation(async (_, reference) => ({
+    verses: reference === 'John 3' ? verses : [],
+  }));
+  const onScrollNavigate = vi.fn();
+  const oldScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal('IntersectionObserver', class {
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    const { unmount } = render(
+      <ReaderPane module="KJV" reference="John 3:16" focusMode onScrollNavigate={onScrollNavigate} />,
+    );
+    const verse = await screen.findByText('Test verse 16');
+    await waitFor(() => expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled());
+    fireEvent.wheel(verse, { deltaY: 480 });
+    fireEvent.wheel(verse, { deltaY: 480 });
+    fireEvent.wheel(verse, { deltaY: -480 });
+    expect(onScrollNavigate.mock.calls).toEqual([['John 3:17'], ['John 3:18'], ['John 3:17']]);
+    unmount();
+  } finally {
+    passage.mockRestore();
+    vi.unstubAllGlobals();
+    HTMLElement.prototype.scrollIntoView = oldScrollIntoView;
+  }
+});
+
 describe('Scripture note indicators', () => {
   it('updates two translations without reloading the passage and opens all verse notes', async () => {
     const verses = [16, 17].map((verseNr) => ({
