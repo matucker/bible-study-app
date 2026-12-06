@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import MDEditor from '@uiw/react-md-editor';
 import PublishedNoteContent from './PublishedNoteContent.jsx';
 const managed = n => (n?.tags || []).includes('tucker-notes-published');
 import { ChevronDown, Plus, Save, Trash2, Download } from 'lucide-react';
-import { api } from '../api/client.js';
+import { api, getNoteVersion, subscribeToNoteChanges } from '../api/client.js';
 import '@uiw/react-md-editor/markdown-editor.css';
 import '@uiw/react-markdown-preview/markdown.css';
 
@@ -14,6 +14,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
   const [passageNotes, setPassageNotes] = useState([]);
   const [loading, setLoading] = useState(false);
   const [matchedNotes, setMatchedNotes] = useState([]);
+  const noteVersion = useSyncExternalStore(subscribeToNoteChanges, getNoteVersion);
 
   const [mode, setMode] = useState('passage'); // 'notes' | 'passage'
   const [selectedId, setSelectedId] = useState(null);
@@ -125,13 +126,15 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
 
   // Auto-switch passage note when focusedReference changes (passage mode only, no unsaved changes)
   useEffect(() => {
-    setMatchedNotes([]);
-    if (mode !== 'passage' || !focusedReference || !isLoggedIn) return;
-    if (dirtyRef.current) return; // don't interrupt mid-edit
+    if (mode !== 'passage' || !focusedReference || !isLoggedIn) {
+      setMatchedNotes([]);
+      return;
+    }
     let cancelled = false;
-    api.getCommentaryMatches(focusedReference).then(matches => {
-      if (cancelled || dirtyRef.current) return;
+    api.getScriptureNotes(focusedReference, { details: true }).then(matches => {
+      if (cancelled) return;
       setMatchedNotes(matches);
+      if (dirtyRef.current) return; // don't interrupt mid-edit
       const current = matches.find(n => n.id === selectedIdRef.current);
       const match = current || matches[0];
       if (match && (match.id !== selectedIdRef.current || managed(match))) applyNote(match);
@@ -139,7 +142,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
     }).catch(e => { if (!cancelled) setError(e.message); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusedReference, passageNotes, mode, isLoggedIn]);
+  }, [focusedReference, mode, isLoggedIn, noteVersion]);
 
   // ── Unmount flush ──────────────────────────────────────────────────────────
 
