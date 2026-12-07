@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import RichContent from './RichContent.jsx';
 import { api } from '../api/client.js';
 import PublishedNoteContent, { isPublishedNote } from './PublishedNoteContent.jsx';
 
-export default function VerseCommentaryEditor({ reference, x, y, onClose, onSaved, initialQuote }) {
+export default function VerseCommentaryEditor({ reference, x, y, onClose, onSaved, initialQuote, bibleModule, onNavigate }) {
   const [tab, setTab] = useState('write');
   const [title, setTitle] = useState(`Note on ${reference}`);
   const [body, setBody] = useState('');
@@ -149,7 +148,7 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
           ) : (
             <div className="markdown-body markdown-body-page h-full overflow-y-auto px-3 py-2 text-sm text-pageText">
               {body.trim() ? (
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+                <RichContent bibleModule={bibleModule} onVerseClick={onNavigate}>{body}</RichContent>
               ) : (
                 <p className="italic text-muted/60">Nothing to preview yet.</p>
               )}
