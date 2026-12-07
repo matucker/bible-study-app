@@ -21,6 +21,22 @@ export function overlaps(a,b) {
   return a.some(x => b.some(y => x.start.book === y.start.book &&
     x.start.index <= y.end.index && y.start.index <= x.end.index));
 }
+
+export function publishedNoteSource(note) {
+  if (!note.tags?.includes('tucker-notes-published')) return null;
+  return note.tags.find((tag) => /^tucker-note-[a-f0-9]{32}$/.test(tag)) || null;
+}
+
+export function uniquePublishedNotes(notes, getNote = (note) => note) {
+  const seen = new Set();
+  return notes.filter((row) => {
+    const source = publishedNoteSource(getNote(row));
+    if (!source) return true;
+    if (seen.has(source)) return false;
+    seen.add(source);
+    return true;
+  });
+}
 export function matchingNotes(rows, reference, toOsis) {
   const focus = parseIntervals(reference, toOsis);
   if (!focus.length) return [];

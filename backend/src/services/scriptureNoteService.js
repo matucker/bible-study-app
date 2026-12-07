@@ -1,5 +1,7 @@
 import { prisma } from '../db/prisma.js';
 import { toOsis, splitOsisSequence, osisVerseOrder } from './referenceParser.js';
+import { getMarkdownScripture } from './markdownScripture.js';
+import { publishedNoteSource } from './referenceOverlap.mjs';
 
 function toBounds(item) {
   const [start, end = start] = item.split('-');
@@ -13,23 +15,38 @@ export async function findScriptureNotes(userId, reference, includeBody = false)
   const [[first, last]] = queryBounds;
   if (!includeBody && (queryBounds.length !== 1 || Math.floor(first / 1000) !== Math.floor(last / 1000))) return {};
   const notes = await prisma.note.findMany({
-    where: { userId, reference: { not: null } },
-    orderBy: { updatedAt: 'desc' },
+    where: { userId, OR: [{ reference: { not: null } }, { body: { contains: '[[' } }] },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     select: includeBody
       ? { id: true, reference: true, title: true, body: true, quote: true, tags: true }
-      : { reference: true },
+      : { id: true, reference: true, body: true, tags: true },
   });
 
   const matches = [];
   const counts = {};
+  const groups = new Map();
   for (const note of notes) {
-    if (/^(book|book-highlight|pdf-highlight):/i.test(note.reference)) continue;
-    const osis = toOsis(note.reference);
-    if (!osis) continue;
-    const noteBounds = splitOsisSequence(osis).map(toBounds);
+    const source = publishedNoteSource(note);
+    const key = source || note.id;
+    if (!groups.has(key)) groups.set(key, { note, source, storedReferences: new Set() });
+    if (note.reference) groups.get(key).storedReferences.add(note.reference);
+  }
+  for (const { note, source, storedReferences } of groups.values()) {
+    // Publication stores approved references separately and body is rendered HTML.
+    const { references, invalid } = source ? { references: new Map(), invalid: [] } : getMarkdownScripture(note.body);
+    for (const reference of storedReferences) {
+      if (/^(book|book-highlight|pdf-highlight):/i.test(reference)) continue;
+      const osis = toOsis(reference);
+      if (osis) for (const item of splitOsisSequence(osis)) references.set(item, reference);
+    }
+    const noteBounds = [...references.keys()].map(toBounds);
     if (includeBody) {
       if (noteBounds.some(([from, to]) => queryBounds.some(([start, end]) => from <= end && start <= to))) {
-        matches.push(note);
+        matches.push({
+          ...note,
+          scriptureAssociations: [...new Set(references.values())],
+          invalidScriptureTags: invalid,
+        });
       }
       continue;
     }

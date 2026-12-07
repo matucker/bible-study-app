@@ -79,7 +79,7 @@ function NotePreviewCard({ reference, rect, noteVersion, onOpen, onMouseEnter, o
             return (
               <div key={note.id} className="mb-2">
                 <p className="text-xs text-muted">{note.reference}</p>
-                <p className="text-sm font-medium text-parchment">{note.title || 'Untitled note'}</p>
+                {note.title?.trim() && <p className="text-sm font-medium text-parchment">{note.title}</p>}
                 <p className="line-clamp-2 text-sm text-parchment/80">{preview.slice(0, 300)}</p>
               </div>
             );
@@ -454,6 +454,8 @@ export default function CommentaryPane({
 
       {verseNoteRef && (
         <VerseCommentaryEditor
+          bibleModule={bibleModule}
+          onNavigate={onNavigate}
           reference={verseNoteRef.reference}
           initialQuote={verseNoteRef.initialQuote}
           x={verseNoteRef.x}
@@ -473,6 +475,8 @@ export default function CommentaryPane({
 
       {isLoggedIn && verseNotes && (
         <VerseNotesPopup
+          bibleModule={bibleModule}
+          onNavigate={onNavigate}
           key={verseNotes.reference}
           {...verseNotes}
           noteVersion={noteVersion}
