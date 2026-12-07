@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
 import { prisma } from '../db/prisma.js';
 import { requireLogin } from '../middleware/auth.js';
-import { toOsis } from '../services/referenceParser.js';
+import { parseExplicitScripture } from '../services/referenceParser.js';
 
 export const notesPublicationRouter = Router();
 const MANAGED = 'tucker-notes-published';
@@ -32,19 +32,9 @@ function validatedRefs(refs){
   if(!Array.isArray(refs)||refs.length>20)throw Error('At most 20 scripture references');
   const seen=new Set(), result=[];
   for(const ref of refs){
-    if(typeof ref!=='string'||!/^([1-3] )?[A-Za-z]+(?: [A-Za-z]+)* [1-9]\d{0,2}(?::[1-9]\d{0,2}(?:-[1-9]\d{0,2})?)?$/.test(ref))throw Error('Invalid reference: '+String(ref));
-    const osis=toOsis(ref);
-    if(!osis||osis.includes(','))throw Error('Invalid scripture reference: '+ref);
-    // The parser can recover a valid prefix from some invalid ranges.
-    // Verify that both requested endpoints survive normalization.
-    const requested=ref.match(/ (\d+)(?::(\d+)(?:-(\d+))?)?$/);
-    const endpoints=osis.split('-').map(point=>point.split('.').slice(-2).map(Number));
-    const first=endpoints[0],last=endpoints[endpoints.length-1];
-    const chapter=Number(requested[1]),verse=requested[2]&&Number(requested[2]);
-    const end=requested[3]&&Number(requested[3]);
-    if(first[0]!==chapter||last[0]!==chapter||
-      (verse&&(first[1]!==verse||last[1]!== (end||verse))))
-      throw Error('Invalid scripture reference: '+ref);
+    if(typeof ref!=='string'||ref.length>100)throw Error('Invalid reference');
+    const osis=parseExplicitScripture(ref);
+    if(!osis)throw Error('Invalid scripture reference: '+ref);
     if(seen.has(osis))continue;
     seen.add(osis);result.push(ref);
   }
@@ -73,6 +63,7 @@ notesPublicationRouter.post('/preview',async(req,res,next)=>{
     const approval=randomBytes(32).toString('hex');
     pending.set(approval,{userId:req.user.id,expires:Date.now()+TTL,data,refs,invalid,existing});
     res.json({approval,title:data.title,refs:data.refs,preview:data.preview,invalid,
+      invalidScriptureTags:Array.isArray(data.invalidScriptureTags)?data.invalidScriptureTags:[],
       existing:existing.map(({reference,title})=>({reference,title}))});
   }catch(error){next(error);}
 });

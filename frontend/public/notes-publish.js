@@ -26,7 +26,10 @@
       $('review').hidden=false;
       $('publish').disabled=!!result.invalid||!result.refs.length;
       $('unpublish').disabled=!result.existing.length;
-      status(result.invalid||'Review this note before publishing.');
+      const warnings = result.invalidScriptureTags?.length
+        ? ' Unrecognized Scripture tags will stay in the source note: ' + result.invalidScriptureTags.join(', ')
+        : '';
+      status(result.invalid || 'Review this note before publishing.' + warnings);
     }catch(error){status(error.message);}
   }
   async function apply(action){

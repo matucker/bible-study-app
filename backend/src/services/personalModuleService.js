@@ -1,7 +1,7 @@
 import { marked } from 'marked';
 import { prisma } from '../db/prisma.js';
 import { toOsis, splitOsisSequence } from './referenceParser.js';
-import { matchingNotes, chapterMarkers } from './referenceOverlap.mjs';
+import { matchingNotes, chapterMarkers, uniquePublishedNotes } from './referenceOverlap.mjs';
 import { getMarkdownScripture } from './markdownScripture.js';
 
 /**
@@ -177,7 +177,7 @@ export async function listMatchingPersonalCommentary(reference, userId) {
     where: { userId, tags: { has: 'personal-commentary' }, reference: { not: null } },
     select: { id: true, reference: true, title: true, body: true, tags: true },
   });
-  return matchingNotes(notes, reference, toOsis).map(note => ({ ...note, bodyMd: note.body }));
+  return uniquePublishedNotes(matchingNotes(notes, reference, toOsis)).map(note => ({ ...note, bodyMd: note.body }));
 }
 
 /** Fetches the personal commentary note for the given reference, or null.
@@ -314,7 +314,7 @@ export async function getPersonalPassage(moduleCode, humanReference, userId) {
     if (overlaps) matches.push({ note, entryItems });
   }
 
-  return matches.map(({ note, entryItems }) => {
+  return uniquePublishedNotes(matches, ({ note }) => note).map(({ note, entryItems }) => {
     const firstItem = entryItems[0];
     const point = parseOsisPoint(firstItem.includes('-') ? firstItem.split('-')[0] : firstItem);
     return {
