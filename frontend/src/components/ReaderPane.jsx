@@ -8,6 +8,7 @@ import { annotateCodexRefs } from '../utils/codexAnnotate.js';
 import VerseCommentaryEditor from './VerseCommentaryEditor.jsx';
 import VerseNotesPopup from './VerseNotesPopup.jsx';
 import ShareFindingModal from './ShareFindingModal.jsx';
+import { verseAtFocusLine } from '../utils/verseFocus.js';
 
 const BOOK_BY_OSIS = Object.fromEntries(BIBLE_BOOKS.map((b) => [b.osis, b]));
 
@@ -478,10 +479,13 @@ export default function ReaderPane({
 
   // ── scroll tracker ───────────────────────────────────────────────────────
 
+  const scrollNavigateRef = useRef(null);
+  useLayoutEffect(() => {
+    scrollNavigateRef.current = onScrollNavigate || onNavigate;
+  }, [onScrollNavigate, onNavigate]);
+
   useEffect(() => {
     if (!focusMode) return;
-    const emit = onScrollNavigate || onNavigate;
-    if (!emit) return;
     const container = actualScrollRef.current;
     if (!container) return;
     let raf = null;
@@ -490,32 +494,27 @@ export default function ReaderPane({
     function focusVerse(verseKey) {
       if (!verseKey || verseKey === lastEmittedKey.current) return;
       lastEmittedKey.current = verseKey;
-      if (!secondary) {
+      if (!secondary && scrollNavigateRef.current) {
         const refString = verseKeyToRef(verseKey);
         scrollEmittedRefs.current.add(refString);
-        emit(refString);
+        scrollNavigateRef.current(refString);
       }
       setFocusedVerseKey(verseKey);
     }
 
     function evaluate() {
-      if (programmaticActive.current || container.scrollTop === wheelScrollTop.current) return;
+      if (!scrollNavigateRef.current || programmaticActive.current || container.scrollTop === wheelScrollTop.current) return;
       wheelScrollTop.current = null;
       // User is manually scrolling — cancel any deferred programmatic scroll
       pendingScroll.current = false;
-      const containerTop = container.getBoundingClientRect().top;
-      const threshold = container.clientHeight * 0.35;
-      let bestKey = null, bestY = -Infinity, fallbackKey = null, fallbackY = Infinity;
-      for (const [key, el] of verseRefs.current) {
-        const relTop = el.getBoundingClientRect().top - containerTop;
-        if (relTop <= threshold && relTop > bestY) { bestY = relTop; bestKey = key; }
-        if (relTop > threshold && relTop < fallbackY) { fallbackY = relTop; fallbackKey = key; }
-      }
-      focusVerse(bestKey || fallbackKey);
+      const focusLine = container.getBoundingClientRect().top + container.clientHeight * 0.35;
+      const elements = scrollContainerRef.current.querySelectorAll('[data-versekey]');
+      const verseKey = verseAtFocusLine(elements, focusLine);
+      focusVerse(verseKey);
     }
 
     function onWheel(event) {
-      if (!event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey ||
+      if (!scrollNavigateRef.current || !event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey ||
           Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
       // Map insertion order can change when a chapter is prepended. Use the
       // rendered passage order for the adjacent verse.
@@ -551,7 +550,7 @@ export default function ReaderPane({
       container.removeEventListener('wheel', onWheel);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [focusMode, onNavigate, onScrollNavigate, secondary]);
+  }, [focusMode, secondary]);
 
   // ── scroll position compensation after prepend / trim ───────────────────
   // Runs synchronously after commit so the correction is invisible to the user.
