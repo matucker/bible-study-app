@@ -3,7 +3,7 @@ import MarkdownContent from './MarkdownContent.jsx';
 
 export const isPublishedNote = note => (note?.tags || []).includes('tucker-notes-published');
 
-// Published Notes are already rendered HTML, not Markdown. Parse into an
+// Legacy imports contain rendered HTML. Parse into an
 // inert template and construct only passive React elements. Never transfer
 // attributes, URLs, event handlers or executable/embedded content.
 const allowed = new Set(['p','h1','h2','h3','h4','h5','h6','ul','ol','li',
@@ -28,9 +28,9 @@ function safeContent(html) {
 }
 export default function PublishedNoteContent({note, className=''}) {
   const body = note?.bodyMd ?? note?.body ?? '';
-  const published = isPublishedNote(note);
+  const published = isPublishedNote(note) && !note.tags.includes('tucker-markdown');
   const content = useMemo(()=>published ? safeContent(body) : null,[body,published]);
   return published
     ? <div className={('markdown-body '+className).trim()}>{content}</div>
-    : <MarkdownContent className={className}>{body}</MarkdownContent>;
+    : <MarkdownContent imported={isPublishedNote(note)} className={className}>{body}</MarkdownContent>;
 }

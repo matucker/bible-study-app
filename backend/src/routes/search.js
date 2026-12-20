@@ -1,3 +1,4 @@
+import { uniquePublishedNotes } from '../services/referenceOverlap.mjs';
 import { Router } from 'express';
 import { swordService } from '../services/swordService.js';
 import { searchDocuments } from '../services/pdfService.js';
@@ -70,7 +71,7 @@ searchRouter.get('/', async (req, res, next) => {
       total: bibleSearch.total,
       capped: bibleSearch.capped,
       documents: documentResults,
-      notes: noteResults,
+      notes: uniquePublishedNotes(noteResults),
       discussions: discussionResults,
     });
   } catch (err) {

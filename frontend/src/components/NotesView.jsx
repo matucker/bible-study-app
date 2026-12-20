@@ -1,3 +1,4 @@
+import PublishedNoteContent, { isPublishedNote } from './PublishedNoteContent.jsx';
 import { useEffect, useRef, useState } from 'react';
 import MDEditor from '@uiw/react-md-editor';
 import { Bot, ChevronLeft, Download, ExternalLink, Plus, Search, StickyNote, Trash2, X } from 'lucide-react';
@@ -12,6 +13,10 @@ function stripLeadingHeading(body) {
 
 function cleanTitle(title) {
   return title?.replace(/^#{1,6}\s+/, '').trim() ?? title;
+}
+
+function sourceDate(note) {
+  return isPublishedNote(note) && note.tags.find(tag => tag.startsWith('tucker-date:'))?.slice(12);
 }
 
 function isBibleRef(reference) {
@@ -142,6 +147,8 @@ export default function NotesView({ isLoggedIn, onOpenInCell, onOpenInBible, bib
       const title = cleanTitle(n.title) || n.reference || 'Untitled';
       const body = n.body || '';
       const meta = [];
+      const date = sourceDate(n);
+      if (date) meta.push(date);
       if (n.reference) meta.push(n.reference);
       if (n.fromAssistant) meta.push('AI generated');
       const metaLine = meta.length ? `\n> ${meta.join(' · ')}\n` : '';
@@ -352,10 +359,13 @@ export default function NotesView({ isLoggedIn, onOpenInCell, onOpenInBible, bib
 }
 
 function NoteViewer({ note, onEdit, onDelete, onOpenInCell, onNavigate, onNavigateToCell, bibleModule }) {
-  const displayBody = stripLeadingHeading(note.body);
+  const imported = isPublishedNote(note);
+  const date = sourceDate(note);
+  const displayBody = imported ? note.body : stripLeadingHeading(note.body);
   function exportNote() {
     const title = cleanTitle(note.title) || note.reference || 'Untitled';
     const meta = [];
+    if (date) meta.push(date);
     if (note.reference) meta.push(note.reference);
     if (note.fromAssistant) meta.push('AI generated');
     const metaLine = meta.length ? `> ${meta.join(' · ')}\n\n` : '';
@@ -375,7 +385,7 @@ function NoteViewer({ note, onEdit, onDelete, onOpenInCell, onNavigate, onNaviga
       <div className="shrink-0 border-b border-pageBorder px-7 py-5">
         <div className="max-w-2xl flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="font-display text-2xl leading-snug text-pageText">
+            <h2 className="font-display text-2xl leading-snug text-pageText [overflow-wrap:anywhere]">
               {cleanTitle(note.title) || note.reference || 'Untitled'}
             </h2>
             <div className="mt-1 flex flex-wrap items-center gap-3">
@@ -406,12 +416,14 @@ function NoteViewer({ note, onEdit, onDelete, onOpenInCell, onNavigate, onNaviga
             <Download size={11} /> Export
               </button>
             <button
+              hidden={imported}
               onClick={onEdit}
               className="rounded border border-pageBorder px-2.5 py-1.5 text-xs text-pageMuted hover:border-pageAccent hover:text-pageText"
             >
               Edit
             </button>
             <button
+              hidden={imported}
               onClick={onDelete}
               className="rounded border border-pageBorder px-2.5 py-1.5 text-xs text-pageMuted hover:border-red-400/60 hover:text-red-500"
               title="Delete note"
@@ -422,7 +434,11 @@ function NoteViewer({ note, onEdit, onDelete, onOpenInCell, onNavigate, onNaviga
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6">
-        <RichContent
+        {imported && <p className="mb-3 text-xs text-pageMuted">{date && date + ' · '}Edit in Tucker Network Notes.</p>}
+        {imported && !note.tags.includes('tucker-markdown') ? (
+          <PublishedNoteContent note={note} className="markdown-body-page" />
+        ) : <RichContent
+          imported={imported}
           colorMode="light"
           className="markdown-body markdown-body-page max-w-2xl text-sm leading-relaxed text-pageText"
           onVerseClick={onNavigate}
@@ -430,7 +446,7 @@ function NoteViewer({ note, onEdit, onDelete, onOpenInCell, onNavigate, onNaviga
           bibleModule={bibleModule}
         >
           {displayBody || '*No content yet.*'}
-        </RichContent>
+        </RichContent>}
       </div>
     </div>
   );

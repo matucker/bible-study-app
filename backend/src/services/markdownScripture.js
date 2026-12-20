@@ -1,5 +1,5 @@
 import { Marked } from 'marked';
-import { parseExplicitScripture, splitOsisSequence } from './referenceParser.js';
+import { findReferencesInText, parseExplicitScripture, splitOsisSequence } from './referenceParser.js';
 
 const markdown = new Marked({
   extensions: [{
@@ -13,11 +13,16 @@ const markdown = new Marked({
   }],
 });
 
-export function getMarkdownScripture(body) {
+export function getMarkdownScripture(body, detect = false) {
   const references = new Map();
   const invalid = new Set();
-  if (body?.includes('[[')) {
+  if (detect || body?.includes('[[')) {
     markdown.walkTokens(markdown.lexer(body), (token) => {
+      if (detect && token.type === 'text' && !token.tokens) {
+        for (const { osis, start, end } of findReferencesInText(token.text)) {
+          for (const item of splitOsisSequence(osis)) references.set(item, token.text.slice(start, end));
+        }
+      }
       if (token.type !== 'scriptureTag') return;
       const osis = parseExplicitScripture(token.reference);
       if (!osis) invalid.add(token.reference || '[[ ]]');

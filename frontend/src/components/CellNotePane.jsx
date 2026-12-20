@@ -285,6 +285,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
                       <p className="truncate text-micro text-muted">{n.body?.slice(0, 60) || 'Empty'}</p>
                     </div>
                     <button
+                      hidden={isPublishedNote(n)}
                       onClick={(e) => { e.stopPropagation(); deleteNote(n.id); }}
                       className="shrink-0 rounded p-0.5 text-muted opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
                       title="Delete"
@@ -332,7 +333,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
         <PassageNotesList reference={focusedReference} isLoggedIn={isLoggedIn}
           bibleModule={bibleModule} onNavigate={onNavigate} isReadOnly={isPublishedNote}
           renderReadOnly={(note) => (<>
-            <p className="text-xs text-pageMuted">Published from Tucker Network Notes. Edit the original there.</p>
+            <p className="text-xs text-pageMuted">From Tucker Network Notes. Edit the original there.</p>
             <PublishedNoteContent note={note} className="markdown-body-page text-sm" />
           </>)} />
       </div>
@@ -341,6 +342,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
       {mode === 'notes' && selectedId && (
         <div className="shrink-0 border-b border-rule bg-ink px-3 py-1.5">
           <input
+            readOnly={isPublishedNote(selectedNote)}
             value={title}
             onChange={handleTitleChange}
             placeholder="Untitled note…"
@@ -366,7 +368,12 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
             </div>
           )}
 
-          {selectedId && (
+          {isPublishedNote(selectedNote) ? (
+            <div className="h-full overflow-auto p-3">
+              <p className="text-xs text-pageMuted">Edit in Tucker Network Notes.</p>
+              <PublishedNoteContent note={selectedNote} className="markdown-body-page" />
+            </div>
+          ) : selectedId && (
             <MDEditor value={body} onChange={handleBodyChange} height="100%" preview="edit" />
           )}
         </div>

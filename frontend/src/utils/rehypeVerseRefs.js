@@ -17,8 +17,8 @@ function validScripture(reference) {
 }
 
 function explicitReferences(node, source) {
-  const start = node.position?.start.offset;
-  const end = node.position?.end.offset;
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
   if (start == null || end == null) return [];
   const raw = source.slice(start, end);
   const matches = [];

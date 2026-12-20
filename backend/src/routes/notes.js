@@ -1,3 +1,4 @@
+import { uniquePublishedNotes } from '../services/referenceOverlap.mjs';
 import { Router } from 'express';
 import { prisma } from '../db/prisma.js';
 import { requireLogin } from '../middleware/auth.js';
@@ -6,11 +7,7 @@ import { withScriptureWarnings } from '../services/markdownScripture.js';
 
 export const notesRouter = Router();
 
-// Notes, highlights, and bookmarks are all personal data — gated
-// behind login for the entire router. Not yet scoped to the specific
-// logged-in user (that's Phase 2 — adding userId to these tables and
-// filtering every query by it); for now this only gates *who* can use
-// these features at all, not which user's data they see.
+// Require login here and scope all private data to req.user.id.
 notesRouter.use(requireLogin);
 
 notesRouter.get('/scripture', async (req, res, next) => {
@@ -46,7 +43,8 @@ notesRouter.get('/', async (req, res, next) => {
         { quote: { contains: q, mode: 'insensitive' } },
       ];
     }
-    res.json(await prisma.note.findMany({ where, orderBy: { updatedAt: 'desc' } }));
+    const notes = await prisma.note.findMany({ where, orderBy: { updatedAt: 'desc' } });
+    res.json(uniquePublishedNotes(notes));
   } catch (err) {
     next(err);
   }
@@ -57,7 +55,8 @@ notesRouter.get('/', async (req, res, next) => {
 notesRouter.post('/', async (req, res, next) => {
   try {
     const { title, reference, module, quote, body, tags = [], fromAssistant = false } = req.body;
-    const isHighlight = Array.isArray(tags) && (tags.includes('book-highlight') || tags.includes('pdf-highlight'));
+    if (!Array.isArray(tags) || tags.includes('tucker-notes-published')) return res.status(400).json({ error: 'Reserved import tag' });
+    const isHighlight = tags.includes('book-highlight') || tags.includes('pdf-highlight');
     if (!isHighlight && !body) return res.status(400).json({ error: 'body is required' });
     res.status(201).json(
       withScriptureWarnings(await prisma.note.create({
@@ -185,12 +184,15 @@ notesRouter.put('/:id', async (req, res, next) => {
   try {
     const existing = await loadOwnedNote(req);
     if (!existing) return res.status(404).json({ error: 'not found' });
-    if (existing.tags.includes('tucker-notes-published')) return res.status(409).json({ error: 'Edit or unpublish this note through Tucker Network Notes.' });
+    if (existing.tags.includes('tucker-notes-published')) return res.status(409).json({ error: 'Update or remove this note through Tucker Network Notes.' });
     const { title, body, tags, reference, module, quote } = req.body;
     const data = {};
     if (title !== undefined) data.title = title;
     if (body !== undefined) data.body = body;
-    if (tags !== undefined) data.tags = tags;
+    if (tags !== undefined) {
+      if (!Array.isArray(tags) || tags.includes('tucker-notes-published')) return res.status(400).json({ error: 'Invalid or reserved tags' });
+      data.tags = tags;
+    }
     if (reference !== undefined) data.reference = reference;
     if (module !== undefined) data.module = module;
     if (quote !== undefined) data.quote = quote;
@@ -204,7 +206,7 @@ notesRouter.delete('/:id', async (req, res, next) => {
   try {
     const existing = await loadOwnedNote(req);
     if (!existing) return res.status(404).json({ error: 'not found' });
-    if (existing.tags.includes('tucker-notes-published')) return res.status(409).json({ error: 'Edit or unpublish this note through Tucker Network Notes.' });
+    if (existing.tags.includes('tucker-notes-published')) return res.status(409).json({ error: 'Update or remove this note through Tucker Network Notes.' });
     await prisma.note.delete({ where: { id: req.params.id } });
     res.status(204).end();
   } catch (err) {
