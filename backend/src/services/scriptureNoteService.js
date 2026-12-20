@@ -15,7 +15,7 @@ export async function findScriptureNotes(userId, reference, includeBody = false)
   const [[first, last]] = queryBounds;
   if (!includeBody && (queryBounds.length !== 1 || Math.floor(first / 1000) !== Math.floor(last / 1000))) return {};
   const notes = await prisma.note.findMany({
-    where: { userId, OR: [{ reference: { not: null } }, { body: { contains: '[[' } }] },
+    where: { userId, OR: [{ tags: { has: 'tucker-markdown' } }, { reference: { not: null } }, { body: { contains: '[[' } }] },
     orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     select: includeBody
       ? { id: true, reference: true, title: true, body: true, quote: true, tags: true }
@@ -29,11 +29,17 @@ export async function findScriptureNotes(userId, reference, includeBody = false)
     const source = publishedNoteSource(note);
     const key = source || note.id;
     if (!groups.has(key)) groups.set(key, { note, source, storedReferences: new Set() });
+    if (source && note.tags.includes('tucker-markdown')) groups.get(key).note = note;
     if (note.reference) groups.get(key).storedReferences.add(note.reference);
   }
   for (const { note, source, storedReferences } of groups.values()) {
-    // Publication stores approved references separately and body is rendered HTML.
+    // Imported associations are indexed once at transfer time.
     const { references, invalid } = source ? { references: new Map(), invalid: [] } : getMarkdownScripture(note.body);
+    if (source) for (const tag of note.tags) {
+      if (!tag.startsWith('tucker-ref:')) continue;
+      const separator = tag.indexOf(':', 11);
+      references.set(tag.slice(11, separator), tag.slice(separator + 1));
+    }
     for (const reference of storedReferences) {
       if (/^(book|book-highlight|pdf-highlight):/i.test(reference)) continue;
       const osis = toOsis(reference);

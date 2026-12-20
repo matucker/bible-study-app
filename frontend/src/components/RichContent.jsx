@@ -4,7 +4,16 @@ import '@uiw/react-markdown-preview/markdown.css';
 import { rehypeVerseRefs } from '../utils/rehypeVerseRefs.js';
 import VerseHoverCard from './VerseHoverCard.jsx';
 
-export default function RichContent({ children, className = '', colorMode = 'dark', onVerseClick, onNavigate, bibleModule, tagsOnly = false }) {
+// Convert raw HTML before the preview library's rehype-raw step.
+function literalHtml() {
+  function visit(node) {
+    if (node.type === 'html') node.type = 'text';
+    node.children?.forEach(visit);
+  }
+  return visit;
+}
+
+export default function RichContent({ children, className = '', colorMode = 'dark', onVerseClick, onNavigate, bibleModule, imported = false, tagsOnly = false }) {
   const [hovered, setHovered] = useState(null); // { ref, rect }
   const closeTimer = useRef(null);
 
@@ -54,8 +63,10 @@ export default function RichContent({ children, className = '', colorMode = 'dar
       >
         <MDEditor.Markdown
           source={children}
+          remarkPlugins={imported ? [literalHtml] : []}
           rehypePlugins={[[rehypeVerseRefs, { tagsOnly: tagsOnly || !wantRefs, interactive: Boolean(onVerseClick) }]]}
           components={{
+            ...(imported && { img: ({ alt }) => <span>{alt}</span> }),
             a: ({ href, children: linkChildren, ...props }) => {
               const isExternal = /^https?:\/\//.test(href || '');
               return (

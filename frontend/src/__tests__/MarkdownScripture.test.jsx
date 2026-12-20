@@ -5,6 +5,17 @@ import RichContent from '../components/RichContent.jsx';
 import PassageNotesList from '../components/PassageNotesList.jsx';
 
 describe('Markdown Scripture notes', () => {
+  it('keeps imported headings and verse links without loading HTML or remote images', () => {
+    const navigate = vi.fn();
+    const { container } = render(<RichContent imported onVerseClick={navigate}>
+      {'# Heading\n\n**Rom 5:8**\n\n![photo](https://example.com/x)\n\n<iframe src="https://example.com"></iframe>'}
+    </RichContent>);
+    expect(screen.getByRole('heading')).toHaveTextContent('Heading');
+    expect(container.querySelector('img,iframe')).toBeNull();
+    fireEvent.click(screen.getByText('Rom 5:8'));
+    expect(navigate).toHaveBeenCalledWith('Rom 5:8');
+  });
+
   it('renders valid tags and ordinary references while keeping escaped and code examples literal', () => {
     const navigate = vi.fn();
     render(<RichContent onVerseClick={navigate}>{'[[John 3:16-4:3]] and Rom 5:8\n\n\\[[John 3:17]] `[[John 3:18]]` [[John 3:999]]'}</RichContent>);
