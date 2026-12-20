@@ -318,7 +318,19 @@
    paragraph text instead of rendering as plain, undifferentiated text.
    Heading sizes form a condensed scale (h1 ≈ 1.05rem … h5 ≈ 0.8rem) so
    AI responses don't blow out the available panel height. */
+/* Reading surfaces use their existing base size at a scale of 1. */
 .markdown-body { font-family: theme('fontFamily.display'); }
+
+:is(.reading-text, .markdown-body) {
+  font-size: calc(var(--reading-text-base, 1rem) * var(--reading-text-scale, 1));
+}
+
+:is(.reading-text, .markdown-body).text-sm { --reading-text-base: 0.875rem; }
+:is(.reading-text, .markdown-body).text-fine { --reading-text-base: 0.9375rem; }
+:is(.reading-text, .markdown-body).text-lg { --reading-text-base: 1.125rem; }
+:is(.reading-text, .markdown-body).text-xl { --reading-text-base: 1.25rem; }
+:is(.reading-text, .markdown-body).text-2xl { --reading-text-base: 1.5rem; }
+:is(.reading-text, .markdown-body).text-3xl { --reading-text-base: 1.875rem; }
 .markdown-body :first-child { margin-top: 0; }
 .markdown-body :last-child { margin-bottom: 0; }
 .markdown-body h1,
@@ -572,4 +584,61 @@
 .leaflet-tooltip::before {
   border-top-color: #2E3038 !important;
   border-bottom-color: #2E3038 !important;
+}
+
+.bible-reader-text {
+  padding-inline: min(2ch, 6%);
+  overflow-wrap: anywhere;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.bible-verse-interlinear > .bible-verse-body {
+  display: contents;
+}
+
+.bible-reader-text[data-reading-layout='verse-by-verse'] .bible-verse-row {
+  display: grid;
+  --bible-verse-note-slot-width: 1.375rem;
+  grid-template-columns: calc(max(3ch, 1.6rem) + var(--bible-verse-note-slot-width)) minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 0.35em;
+  text-align: left;
+}
+
+.bible-verse-gutter {
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.bible-verse-gutter > [data-verse-number] {
+  margin-inline-end: 0;
+}
+
+.bible-verse-note-slot {
+  display: inline-block;
+  position: relative;
+  inline-size: var(--bible-verse-note-slot-width);
+  block-size: 0;
+  font-size: 0.75rem;
+}
+
+.bible-verse-note-slot > button {
+  position: absolute;
+  inset-inline-start: 0;
+  /* Center the hit target beside the raised number without expanding the row. */
+  inset-block-start: -0.85em;
+  transform: translateY(-50%);
+}
+
+.bible-reader-text[data-reading-layout='verse-by-verse'] .bible-verse-interlinear {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.bible-reader-text[data-reading-layout='verse-by-verse'] .bible-verse-interlinear > .bible-verse-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem 0.375rem;
 }

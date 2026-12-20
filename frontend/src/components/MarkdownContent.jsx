@@ -7,7 +7,7 @@ export default function MarkdownContent({ children, className = '', imported = f
   return (
     <RichContent className={`markdown-body ${className}`.trim()} imported={imported} tagsOnly={!imported}
       colorMode={className.includes('markdown-body-page') ? 'light' : 'dark'}
-      onVerseClick={navigation?.onNavigate} bibleModule={navigation?.bibleModule}>
+      onVerseClick={navigation?.onNavigate} onNavigate={navigation?.onOpenInCell} bibleModule={navigation?.bibleModule}>
       {children}
     </RichContent>
   );

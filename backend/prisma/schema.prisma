@@ -118,12 +118,14 @@ model User {
   suspended      Boolean   @default(false)
   aiEnabled      Boolean   @default(true)
   aiOptOut       Boolean   @default(false)
+  readingTextSize Int       @default(100)
   createdAt      DateTime  @default(now())
   lastLoginAt    DateTime?
   displayName    String?
   bio            String?
   avatarUrl      String?
   bannerUrl      String?
+  bibleReadingLayout String @default("paragraph")
 
   notes           Note[]
   highlights      Highlight[]
