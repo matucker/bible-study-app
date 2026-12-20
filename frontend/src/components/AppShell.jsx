@@ -57,6 +57,13 @@ const NAV_GROUPS = [
 ];
 
 export default function AppShell({ auth }) {
+  const readingTextSize = auth.user?.readingTextSize ?? 100;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--reading-text-scale', String(readingTextSize / 100));
+    return () => root.style.removeProperty('--reading-text-scale');
+  }, [readingTextSize]);
+
   const location = useLocation();
   const routerNavigate = useNavigate();
 
@@ -276,7 +283,11 @@ export default function AppShell({ auth }) {
   const activeItem = allItems.find((item) => item.key === activeView) || allItems[0];
 
   return (
-    <ScriptureNavigationContext.Provider value={{ bibleModule: defaultBibleModule, onNavigate: openBiblePanel }}>
+    <ScriptureNavigationContext.Provider value={{
+      bibleModule: defaultBibleModule,
+      onNavigate: openBiblePanel,
+      onOpenInCell: (reference) => openInPassages(null, reference),
+    }}>
     <div className="flex min-h-0 bg-ink text-parchment" style={{ height: '100dvh' }}>
       {auth.user && scriptureWarnings.length > 0 && (
         <div role="status" className="fixed inset-x-3 top-3 z-[100] mx-auto flex max-w-md items-start gap-3 rounded border border-brass bg-ink p-3 text-sm shadow">
@@ -433,6 +444,8 @@ export default function AppShell({ auth }) {
           <SettingsView
             user={auth.user}
             onUserUpdate={auth.refresh}
+            onSaveBibleReadingLayout={auth.saveBibleReadingLayout}
+            onSaveReadingTextSize={auth.saveReadingTextSize}
             onOpenChangePassword={() => setShowChangePasswordModal(true)}
             defaultBibleModule={defaultBibleModule}
             onSetDefaultBibleModule={setDefaultBibleModule}

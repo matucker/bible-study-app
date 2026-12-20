@@ -145,6 +145,7 @@ authRouter.get('/me/export', requireLogin, async (req, res, next) => {
     res.json({
       exportedAt: new Date().toISOString(),
       username: req.user.username,
+      bio: req.user.bio,
       notes,
       highlights,
       bookmarks,
@@ -158,8 +159,8 @@ authRouter.get('/me/export', requireLogin, async (req, res, next) => {
 
 authRouter.patch('/me', requireLogin, async (req, res, next) => {
   try {
-    const { displayName, bio, aiOptOut } = req.body;
-    const user = await updateProfile({ userId: req.user.id, displayName, bio, aiOptOut });
+    const { displayName, bio, aiOptOut, readingTextSize, bibleReadingLayout } = req.body;
+    const user = await updateProfile({ userId: req.user.id, displayName, bio, aiOptOut, readingTextSize, bibleReadingLayout });
     res.json({ user });
   } catch (err) {
     next(err);

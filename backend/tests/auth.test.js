@@ -122,6 +122,24 @@ describe('Auth routes', () => {
       expect(res.body.user.bio).toBe('Test bio');
     });
 
+    it('preserves, exports, validates, and clears the saved bio', async () => {
+      const agent = createAuthAgent(app);
+      await bootstrapTestAdmin(agent);
+      expect((await agent.patch('/api/auth/me').send({ bio: 'Existing bio' })).status).toBe(200);
+      expect((await agent.patch('/api/auth/me').send({ aiOptOut: true })).status).toBe(200);
+      expect((await agent.get('/api/auth/me')).body.user.bio).toBe('Existing bio');
+
+      const bio = 'a'.repeat(1000);
+      expect((await agent.patch('/api/auth/me').send({ bio })).status).toBe(200);
+      expect((await agent.patch('/api/auth/me').send({ bio: bio + ' ' })).status).toBe(400);
+      expect((await agent.patch('/api/auth/me').send({ bio: 12 })).status).toBe(400);
+      expect((await agent.get('/api/auth/me')).body.user.bio).toBe(bio);
+      expect((await agent.get('/api/auth/me/export')).body.bio).toBe(bio);
+
+      expect((await agent.patch('/api/auth/me').send({ bio: null })).status).toBe(200);
+      expect((await agent.get('/api/auth/me')).body.user.bio).toBeNull();
+    });
+
     it('returns 401 when not logged in', async () => {
       const agent = createAuthAgent(app);
       await bootstrapTestAdmin(agent);
@@ -197,5 +215,40 @@ describe('Auth routes', () => {
       const res = await adminAgent.post('/api/auth/users').send({ username: 'dupuser', password: 'dupuserpass' });
       expect(res.status).toBe(409);
     });
+  });
+});
+
+describe('Bible reading layout account preference', () => {
+  it('defaults to paragraph, validates changes, and persists independently across sessions', async () => {
+    const app = await getApp();
+    const admin = createAuthAgent(app);
+    const user = await bootstrapTestAdmin(admin);
+    await createTestUser(admin, { username: 'reader' });
+    expect((await admin.get('/api/auth/me')).body.user).toMatchObject({ readingTextSize: 100, bibleReadingLayout: 'paragraph' });
+    await admin.patch('/api/auth/me').send({ readingTextSize: 135 }).expect(200);
+
+    const saved = await admin.patch('/api/auth/me').send({ bibleReadingLayout: 'verse-by-verse' });
+    expect(saved.status).toBe(200);
+    expect(saved.body.user).toMatchObject({ readingTextSize: 135, bibleReadingLayout: 'verse-by-verse' });
+    const resized = await admin.patch('/api/auth/me').send({ readingTextSize: 85 });
+    expect(resized.body.user).toMatchObject({ readingTextSize: 85, bibleReadingLayout: 'verse-by-verse' });
+
+    const profile = await admin.patch('/api/auth/me').send({ displayName: 'Study account' });
+    expect(profile.body.user).toMatchObject({
+      displayName: 'Study account', bibleReadingLayout: 'verse-by-verse',
+    });
+
+    const invalid = await admin.patch('/api/auth/me').send({ bibleReadingLayout: null });
+    expect(invalid.status).toBe(400);
+
+    const otherSession = createAuthAgent(app);
+    const login = await loginAs(otherSession, 'admin', 'adminpass123');
+    expect(login.body.user).toMatchObject({ id: user.id, readingTextSize: 85, bibleReadingLayout: 'verse-by-verse' });
+    expect((await otherSession.get('/api/auth/me')).body.user.bibleReadingLayout).toBe('verse-by-verse');
+
+    const reader = createAuthAgent(app);
+    expect((await loginAs(reader, 'reader', 'userpass123')).body.user.bibleReadingLayout).toBe('paragraph');
+    const reset = await otherSession.patch('/api/auth/me').send({ bibleReadingLayout: 'paragraph' });
+    expect(reset.body.user).toMatchObject({ displayName: 'Study account', bibleReadingLayout: 'paragraph' });
   });
 });

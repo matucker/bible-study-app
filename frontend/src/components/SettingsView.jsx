@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import Avatar from './Avatar.jsx';
 
-export default function SettingsView({ user, onUserUpdate, onOpenChangePassword, defaultBibleModule, onSetDefaultBibleModule, defaultCommentaryModule, onSetDefaultCommentaryModule, defaultDictionaryModule, onSetDefaultDictionaryModule }) {
+const MAX_BIO_LENGTH = 1000;
+export default function SettingsView({ user, onUserUpdate, onSaveBibleReadingLayout, onSaveReadingTextSize, onOpenChangePassword, defaultBibleModule, onSetDefaultBibleModule, defaultCommentaryModule, onSetDefaultCommentaryModule, defaultDictionaryModule, onSetDefaultDictionaryModule }) {
   const username = user?.username ?? '';
 
   // --- Profile (display name, bio, avatar) ---
@@ -267,12 +268,16 @@ export default function SettingsView({ user, onUserUpdate, onOpenChangePassword,
               <textarea
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                maxLength={300}
+                maxLength={MAX_BIO_LENGTH}
+                aria-describedby="bio-count bio-description"
                 rows={3}
                 className="w-full resize-none rounded border border-rule bg-ink px-3 py-2 text-sm text-parchment placeholder:text-muted focus:border-brass focus:outline-none"
               />
-              <span className="mt-0.5 block text-right text-xs text-muted">{bio.length} / 300</span>
             </label>
+            <div className="-mt-2 mb-3 text-xs text-muted">
+              <div id="bio-count" className="text-right">{bio.length} / {MAX_BIO_LENGTH}</div>
+              <p id="bio-description" className="mt-1">Describe your background, beliefs, Bible study interests, and preferences. When AI features are enabled, this information is used to personalize AI responses.</p>
+            </div>
 
             {profileError && <p className="mb-2 text-xs text-red-400">{profileError}</p>}
             <button
@@ -307,12 +312,12 @@ export default function SettingsView({ user, onUserUpdate, onOpenChangePassword,
             </button>
           </div>
           {exportError && <p className="mb-3 text-xs text-red-400">{exportError}</p>}
-          {user?.aiEnabled && (
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs text-parchment">AI features</div>
-                <div className="text-xs text-muted">{aiOptOut ? 'Opted out — AI assistant and tools are disabled' : 'Enabled — opt out to disable AI features for your account'}</div>
-              </div>
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs text-parchment">AI features</div>
+              <div className="text-xs text-muted">{user?.aiEnabled && !aiOptOut ? 'Enabled' : 'Disabled'}</div>
+            </div>
+            {user?.aiEnabled && (
               <button
                 type="button"
                 onClick={handleAiToggle}
@@ -321,8 +326,8 @@ export default function SettingsView({ user, onUserUpdate, onOpenChangePassword,
               >
                 {aiToggleSaving ? '…' : aiOptOut ? 'Re-enable' : 'Opt out'}
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Reading */}
@@ -388,6 +393,12 @@ export default function SettingsView({ user, onUserUpdate, onOpenChangePassword,
               </label>
             </div>
           )}
+          <BibleReadingLayout
+            key={`layout-${user?.id}`}
+            savedLayout={user?.bibleReadingLayout ?? 'paragraph'}
+            onSave={onSaveBibleReadingLayout}
+          />
+          <ReadingTextSize key={user?.id} savedSize={user?.readingTextSize ?? 100} onSave={onSaveReadingTextSize} />
         </div>
 
         {/* Danger Zone */}
@@ -438,6 +449,126 @@ export default function SettingsView({ user, onUserUpdate, onOpenChangePassword,
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function ReadingTextSize({ savedSize, onSave }) {
+  const [readingTextSize, setReadingTextSize] = useState(savedSize);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => setReadingTextSize(savedSize), [savedSize]);
+
+  function updatePreview(size) {
+    setReadingTextSize(size);
+    setSaved(false);
+    setError(null);
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(readingTextSize);
+      setSaved(true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="mt-4 border-t border-rule pt-4">
+      <fieldset disabled={saving} className="min-w-0 space-y-3">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="reading-text-size" className="text-xs text-muted">Reading text size</label>
+            <div className="flex items-center gap-3">
+              <output htmlFor="reading-text-size" className="text-sm tabular-nums text-parchment">{readingTextSize}%</output>
+              <button
+                type="button"
+                onClick={() => updatePreview(100)}
+                className="rounded border border-rule px-2 py-1 text-xs text-parchment hover:border-brass"
+              >
+                Reset size
+              </button>
+            </div>
+          </div>
+          <input
+            id="reading-text-size"
+            type="range"
+            min={80}
+            max={150}
+            step={5}
+            value={readingTextSize}
+            aria-valuetext={`${readingTextSize} percent`}
+            onChange={(event) => updatePreview(Number(event.target.value))}
+            className="block w-full cursor-pointer accent-brass"
+          />
+          <figure className="rounded border border-rule bg-ink p-3">
+            <figcaption className="mb-1 text-xs text-muted">Psalm 119:105 · NASB 1995</figcaption>
+            <blockquote
+              className="font-display text-parchment"
+              style={{ fontSize: `${readingTextSize / 100}rem`, lineHeight: 1.6 }}
+            >
+              Your word is a lamp to my feet and a light to my path.
+            </blockquote>
+          </figure>
+        </div>
+        <button
+          type="submit"
+          disabled={readingTextSize === savedSize}
+          className="rounded border border-rule px-3 py-1.5 text-xs text-parchment hover:border-brass disabled:opacity-50"
+        >
+          {saving ? 'Saving…' : 'Save reading size'}
+        </button>
+        {saved && <p role="status" className="text-xs text-parchment">Reading size saved.</p>}
+        {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+      </fieldset>
+    </form>
+  );
+}
+
+function BibleReadingLayout({ savedLayout, onSave }) {
+  const [pendingLayout, setPendingLayout] = useState(null);
+  const [error, setError] = useState(null);
+
+  async function changeLayout(event) {
+    const nextLayout = event.target.value;
+    setPendingLayout(nextLayout);
+    setError(null);
+    try {
+      await onSave(nextLayout);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPendingLayout(null);
+    }
+  }
+
+  return (
+    <div className="mt-4 space-y-2 border-t border-rule pt-4">
+      <label htmlFor="bible-reading-layout" className="block text-xs text-parchment">Bible reading layout</label>
+      <p id="bible-reading-layout-description" className="text-xs text-muted">
+        Choose how Scripture text is displayed in the Bible reader.
+      </p>
+      <select
+        id="bible-reading-layout"
+        aria-describedby="bible-reading-layout-description"
+        value={pendingLayout ?? savedLayout}
+        onChange={changeLayout}
+        disabled={pendingLayout !== null}
+        className="block w-full rounded border border-rule bg-ink px-3 py-2 text-sm text-parchment focus:border-brass disabled:opacity-50"
+      >
+        <option value="paragraph">Paragraph</option>
+        <option value="verse-by-verse">Verse-by-verse</option>
+      </select>
+      {pendingLayout !== null && <p role="status" className="text-xs text-muted">Saving…</p>}
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
     </div>
   );
 }

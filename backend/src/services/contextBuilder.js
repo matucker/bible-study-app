@@ -1,11 +1,11 @@
-import Anthropic from '@anthropic-ai/sdk';
-import { config } from '../config.js';
+
+import { sendPersonalizedAiRequest, withAiProfile } from './aiProfileContext.js';
+import { getAiProvider } from './ai/index.js';
 import { prisma } from '../db/prisma.js';
+import { filterAvailableModules } from './moduleVisibilityService.js';
 import { swordService } from './swordService.js';
 import { listMdModules, getMdPassage, mdDirName, mdVersesToText, isMdModuleCode } from './mdModuleService.js';
 import { getBuiltinFullText } from './builtinLexiconService.js';
-
-const anthropic = config.anthropicApiKey ? new Anthropic({ apiKey: config.anthropicApiKey }) : null;
 
 /**
  * A tool the assistant can call mid-response to fetch the actual text
@@ -50,22 +50,24 @@ const GET_PASSAGE_TOOL = {
  * than hanging or crashing. Should essentially never trigger in
  * practice; a well-behaved model settles in 1-2 rounds.
  */
-async function runWithPassageTool({ module, system, initialMessages }) {
-  let messages = [...initialMessages];
+
+async function runWithPassageTool({ module, system, initialMessages, profileBio }) {
+  const provider = await getAiProvider();
   const MAX_ITERATIONS = 5;
 
   // Cache the system prompt — it's the largest stable input per request
   // and is repeated verbatim on every tool-result round-trip.
   const systemBlocks = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+  const prompt = withAiProfile({ system: systemBlocks, messages: initialMessages }, profileBio);
+  const messages = [...prompt.messages];
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const response = await anthropic.messages.create({
-      model: config.anthropicModel,
+    const response = await sendPersonalizedAiRequest((request) => provider.complete(request), {
       max_tokens: 4096,
-      system: systemBlocks,
+      system: prompt.system,
       messages,
       tools: [GET_PASSAGE_TOOL],
-    });
+    }, profileBio);
 
     if (response.stop_reason !== 'tool_use') {
       return response.content
@@ -78,6 +80,10 @@ async function runWithPassageTool({ module, system, initialMessages }) {
     const toolResults = [];
     for (const block of response.content) {
       if (block.type !== 'tool_use') continue;
+      if (block.name !== GET_PASSAGE_TOOL.name || typeof block.input?.reference !== 'string') {
+        toolResults.push({ type: 'tool_result', tool_use_id: block.id, content: 'Invalid Scripture lookup.' });
+        continue;
+      }
       let resultText;
       try {
         if (isMdModuleCode(module)) {
@@ -102,8 +108,12 @@ async function runWithPassageTool({ module, system, initialMessages }) {
   return "I wasn't able to finish gathering all the referenced passages — here's what I found so far, though the discussion may be incomplete.";
 }
 
-export async function buildPassageContext({ sources = [], noteIds = [], userId, includeAllCommentaries = false, includeWordStudies = false, documentIds = [] }) {
+export async function buildPassageContext({ sources = [], noteIds = [], userId, isAdmin = false, includeAllCommentaries = false, includeWordStudies = false, documentIds = [] }) {
   const passages = [];
+  if (!isAdmin) {
+    const available = await filterAvailableModules(sources.map((src) => ({ ...src, name: src.module })));
+    sources = available;
+  }
 
   for (const src of sources) {
     if (!src.module || !src.reference) continue;
@@ -125,7 +135,8 @@ export async function buildPassageContext({ sources = [], noteIds = [], userId, 
     const primaryRef = sources.find((s) => s.kind === 'bible' || !s.kind)?.reference;
     if (primaryRef) {
       const alreadyIncluded = new Set(passages.filter((p) => p.kind === 'commentary').map((p) => p.module));
-      const installedCommentaries = await swordService.listInstalledModules('COMMENTARY');
+      const installed = await swordService.listInstalledModules('COMMENTARY');
+      const installedCommentaries = isAdmin ? installed : await filterAvailableModules(installed);
       for (const mod of installedCommentaries) {
         if (alreadyIncluded.has(mod.name)) continue;
         try {
@@ -344,10 +355,7 @@ function wordStudyContextToPrompt(context) {
  * revisiting if follow-up questions on a word study turn out to matter
  * in practice.
  */
-export async function askWordStudy({ context }) {
-  if (!anthropic) {
-    throw new Error('ANTHROPIC_API_KEY is not configured on the server');
-  }
+export async function askWordStudy({ context, profileBio }) {
 
   const system = [
     'RESPONSE RULES (follow these exactly):',
@@ -381,6 +389,7 @@ export async function askWordStudy({ context }) {
   ].join('\n');
 
   const reply = await runWithPassageTool({
+    profileBio,
     module: context.module,
     system,
     initialMessages: [
@@ -463,10 +472,8 @@ function phraseStudyContextToPrompt(context) {
  * epistemic weight, and the reply should reflect that distinction
  * rather than treating every occurrence list the same way.
  */
-export async function askPhraseStudy({ context }) {
-  if (!anthropic) {
-    throw new Error('ANTHROPIC_API_KEY is not configured on the server');
-  }
+
+export async function askPhraseStudy({ context, profileBio }) {
 
   const matchExplanation =
     context.matchType === 'strongsSequence'
@@ -505,6 +512,7 @@ export async function askPhraseStudy({ context }) {
   ].join('\n');
 
   const reply = await runWithPassageTool({
+    profileBio,
     module: context.module,
     system,
     initialMessages: [
@@ -540,7 +548,7 @@ function contextToPrompt(context) {
     }
     lines.push('');
   }
-  if (context.notes.length) {
+  if (context.notes?.length) {
     lines.push('=== My study notes ===');
     for (const n of context.notes) {
       const label = [n.title, n.reference].filter(Boolean).join(' — ');
@@ -573,10 +581,7 @@ function contextToPrompt(context) {
   return lines.join('\n');
 }
 
-export async function askStudyAssistant({ context, messages }) {
-  if (!anthropic) {
-    throw new Error('ANTHROPIC_API_KEY is not configured on the server');
-  }
+export async function askStudyAssistant({ context, messages, profileBio }) {
 
   const system = [
     'RESPONSE RULES (follow these exactly):',
@@ -613,6 +618,7 @@ export async function askStudyAssistant({ context, messages }) {
   const primaryModule = context.passages.find((p) => p.kind === 'bible')?.module || context.passages[0]?.module;
 
   const reply = await runWithPassageTool({
+    profileBio,
     module: primaryModule,
     system,
     initialMessages: messages,
