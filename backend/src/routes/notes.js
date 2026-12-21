@@ -182,7 +182,7 @@ notesRouter.delete('/bookmarks/:id', async (req, res, next) => {
 // — it looks identical to the id simply not existing. ---
 
 async function loadOwnedNote(req) {
-  const note = await prisma.note.findUnique({ where: { id: req.params.id } });
+  const note = await prisma.note.findFirst({ where: { id: req.params.id } });
   if (!note || note.userId !== req.user.id) return null;
   return note;
 }

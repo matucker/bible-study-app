@@ -34,6 +34,7 @@ export async function cleanDb() {
     'PersonalEntry',
     'PersonalModule',
     'Note',
+    'TuckerNoteLink',
     'Highlight',
     'Bookmark',
     'StudySession',

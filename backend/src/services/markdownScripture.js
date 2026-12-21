@@ -33,8 +33,12 @@ export function getMarkdownScripture(body, detect = false) {
   if (detect || body?.includes('[[')) {
     markdown.walkTokens(markdown.lexer(body), (token) => {
       if (detect && token.type === 'text' && !token.tokens) {
-        for (const { osis, start, end } of findReferencesInText(token.text)) {
-          for (const item of splitOsisSequence(osis)) references.set(item, token.text.slice(start, end));
+        // A Markdown soft break can separate independent citations or list numbers.
+        for (const line of token.text.split('\n')) {
+          if (!/\d/.test(line)) continue;
+          for (const { osis, start, end } of findReferencesInText(line)) {
+            for (const item of splitOsisSequence(osis)) references.set(item, line.slice(start, end));
+          }
         }
       }
       if (token.type !== 'scriptureTag') return;

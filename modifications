@@ -59,3 +59,38 @@ The fork base is origin/tucker-production at 59444b0, including PR #9. Local rec
 - Anthropic remains the default. OPENAI_API_KEY and OPENAI_MODEL are optional. Confirm provider, model and opt-outs before use. An eligible user's bio can accompany AI requests. Back up AI_CREDENTIAL_SECRET privately with the database if configured, otherwise retain the stable SESSION_SECRET used to encrypt saved keys.
 - Verify native SWORD 1.0.124 on Linux ARM64 with isolated module storage. Check reading, search and catalog refresh alongside installed modules. SWORD and e-Sword refresh automatically when due. Check outbound access, cache permissions, free space and logs. Review five moderate npm production audit findings in the SWORD dependency chain before rollout. Avoid the proposed forced downgrade to 1.0.4.
 - After approval follow steps 6–8 above. Check health, both layouts, text size, selection actions and cross-chapter previews. Test import, replacement and removal with a mock source, checking read-only views and one indicator per source. On failure stop writes, preserve the failed state and restore the recorded matching release and private backup set only after reviewing intervening writes. The recovery branch contains no data, modules or credentials.
+
+## Tucker Notes sync (fork only, opt-in)
+
+Back up PostgreSQL and the corresponding LAN library, attachments, trash and
+sync state. Rehearse recovery and migration on isolated copies first. Apply
+20261221000000_tucker_note_links and regenerate Prisma before running this
+backend. Existing rows remain unlinked. The old backend cannot filter hidden
+copies, so disable sync and review trashed links before any rollback.
+
+For each existing import verify the owner, exact persistent source ID and
+unique active or trashed source. An owner may approve Update in ScriptKata.
+Alternatively run from backend with the intended database selected:
+
+    node scripts/link-tucker-note.js NOTE_ID SOURCE_ID
+
+Review the row count and legacy associations. Only after owner approval
+repeat with --apply. This associates that owner's managed group. The next
+sync refreshes Markdown and retains legacy passage rows. Leave orphans and
+ambiguous imports untouched. Never infer consent from a filename or title.
+
+For a reviewed same-host installation use this ScriptKata service drop-in:
+
+    [Service]
+    RuntimeDirectory=scriptorium-notes
+    RuntimeDirectoryMode=0700
+    Environment=TUCKER_SYNC_SOCKET=/run/scriptorium-notes/sync.sock
+
+Use the same environment setting in notes.service. Both services must run
+under the same trusted account. Keep the socket private and never proxy it.
+Processes with that UID can update approved imports. Only signed-in owners
+can manage their own links in the web UI. LAN editors control linked content.
+Start ScriptKata first, then Notes. Verify a disposable transfer, edit, trash,
+restore and unlink. Check search, verse markers and Passage after each step.
+To pause, unset the variable on both services and restart them. Keep the
+schema and links. Review source revisions before resuming after a restore.

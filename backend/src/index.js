@@ -1,3 +1,4 @@
+import { startTuckerSync } from './services/tuckerSync.js';
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { ensureBuiltInPlans } from './services/readingPlanService.js';
@@ -15,6 +16,12 @@ const server = app.listen(config.port, process.env.SCRIPTORIUM_BIND_HOST || unde
   ensureBuiltInPlans().catch((e) => console.error('Failed to seed reading plans:', e));
   migrateCommentaryToNotes().catch((e) => console.error('Commentary migration failed:', e));
   refreshFrameSrcCache().catch((e) => console.error('Failed to load frame-src origins:', e));
+  if (process.env.TUCKER_SYNC_SOCKET) {
+    try {
+      const sync = startTuckerSync(process.env.TUCKER_SYNC_SOCKET);
+      server.once('close', () => sync.close());
+    } catch { console.error('Tucker sync unavailable. Check the private socket directory.'); }
+  }
   const stopSword = scheduleCatalogRefresh('SWORD', swordService.refreshCatalog);
   const stopESword = scheduleCatalogRefresh('e-Sword', refreshESwordCatalog);
   server.once('close', () => {
