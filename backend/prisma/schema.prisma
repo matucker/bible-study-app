@@ -7,7 +7,28 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model TuckerNoteLink {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceId  String
+  revision  String?
+  path      String?
+  metadata  Json?
+  trashed   Boolean  @default(false)
+  version   String   @default(uuid())
+  updatedAt DateTime @updatedAt
+  notes     Note[]
+
+  @@unique([userId, sourceId])
+  @@index([sourceId])
+}
+
 model Note {
+  tuckerLinkId String?
+  tuckerLink   TuckerNoteLink? @relation(fields: [tuckerLinkId], references: [id], onDelete: SetNull)
+  @@index([tuckerLinkId])
+
   id            String   @id @default(cuid())
   userId        String
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -127,6 +148,7 @@ model User {
   bannerUrl      String?
   bibleReadingLayout String @default("paragraph")
 
+  tuckerLinks     TuckerNoteLink[]
   notes           Note[]
   highlights      Highlight[]
   bookmarks       Bookmark[]
