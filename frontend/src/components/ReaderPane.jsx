@@ -181,7 +181,7 @@ export default function ReaderPane({
   const prependScrollAnchor = useRef(null);    // { el, savedTop } — compensate scroll after prepend/trim
   const lastEmittedKey      = useRef(null);     // dedup: verseKey last emitted by scroll tracker
   const scrollEmission = useRef(null);
-  const pendingScroll      = useRef(false);    // set true to trigger the scroll-to effect once
+  const pendingScroll = useRef(null);
 
   useLayoutEffect(() => {
     highlightModule.current = module;
@@ -319,6 +319,7 @@ export default function ReaderPane({
   useLayoutEffect(() => () => {
     chapters.current?.dispose();
     chapters.current = null;
+    pendingScroll.current = null;
   }, [focusMode, module, refreshNonce, commitChapter]);
 
   useLayoutEffect(() => {
@@ -346,8 +347,9 @@ export default function ReaderPane({
       } else if (emitted) return;
 
       const verse = parseInt(reference.split(':')[1], 10);
-      pendingScroll.current = true;
-      setFocusedVerseKey(verse ? `${parsed.book}-${parsed.chapter}-${verse}` : null);
+      const target = `${parsed.book}-${parsed.chapter}-${verse || 1}`;
+      pendingScroll.current = { target, explicit: Boolean(verse) };
+      setFocusedVerseKey(verse ? target : null);
       return;
     }
 
@@ -373,21 +375,21 @@ export default function ReaderPane({
 
   // ── scroll to pending verse ──────────────────────────────────────────────
 
-  useLayoutEffect(() => {
-    if (!focusMode || !pendingScroll.current) return;
-    const verse = parseInt(reference.split(':')[1], 10);
-    const chapter = parseRefToChapter(reference);
-    if (!chapter) return;
-    const target = `${chapter.book}-${chapter.chapter}-${verse || 1}`;
-    const el = verseRefs.current.get(target);
+  const alignPendingVerse = useCallback(() => {
     const root = actualScrollRef.current;
-    if (!el || !root) return;
-    pendingScroll.current = false;
-    lastEmittedKey.current = verse ? target : null;
-    if (!root.clientHeight) return;
+    if (!pendingScroll.current || !root?.clientHeight) return;
+    const { target, explicit } = pendingScroll.current;
+    const el = verseRefs.current.get(target);
+    if (!el) return;
+    pendingScroll.current = null;
+    lastEmittedKey.current = explicit ? target : null;
     root.scrollTop += el.getBoundingClientRect().top - root.getBoundingClientRect().top - root.clientHeight * 0.35 + 1;
     reflowScrollTop.current = root.scrollTop;
-  }, [focusMode, focusedVerseKey, verses, reference]);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (focusMode) alignPendingVerse();
+  }, [focusMode, verses, reference, alignPendingVerse]);
 
   // Switching between shared and parallel panes changes the overflow ancestor.
   useLayoutEffect(() => {
@@ -413,6 +415,7 @@ export default function ReaderPane({
       scrollContainerRef.current.style.setProperty('--chapter-min-height', `${scrollRoot.clientHeight * 0.17}px`);
       top.style.height = `${scrollRoot.clientHeight * 0.35}px`;
       bottom.style.height = `${scrollRoot.clientHeight * 0.65}px`;
+      alignPendingVerse();
     }
     resize();
     const size = new ResizeObserver(resize);
@@ -427,7 +430,7 @@ export default function ReaderPane({
       size.disconnect();
       observer?.disconnect();
     };
-  }, [focusMode, scrollRoot]);
+  }, [focusMode, scrollRoot, alignPendingVerse]);
 
   useEffect(() => {
     if (focusMode && verses.length) chapters.current?.fill();
@@ -484,7 +487,7 @@ export default function ReaderPane({
           container.scrollTop === wheelScrollTop) return;
       reflowScrollTop.current = null;
       wheelScrollTop = null;
-      pendingScroll.current = false;
+      pendingScroll.current = null;
       const points = focusPoints();
       focusVerse(points[verseFocusIndex(points, focusLine())]?.key);
     }
@@ -514,7 +517,7 @@ export default function ReaderPane({
       if (Math.abs(projected - current) < (deltaMode === 0 ? 2 : 1)) return;
 
       event.preventDefault();
-      pendingScroll.current = false;
+      pendingScroll.current = null;
       const nextAfter = points[current + step + 1];
       const inset = nextAfter ? Math.min(1, (nextAfter.top - adjacent.top) / 2) : 1;
       container.scrollTop += adjacent.top + inset - line;
