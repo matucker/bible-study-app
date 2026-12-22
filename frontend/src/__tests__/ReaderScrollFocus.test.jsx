@@ -106,5 +106,58 @@ it.each(['shared line', 'slightly offset shared line', 'separate lines'])('track
   expect(emit.mock.calls).toEqual([['Luke 24:1']]);
   fireEvent.click(screen.getByText('Go to verse two'));
   expectFocus(23, 2);
-  expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  expect(scroller.scrollTop).toBe(starts[1] - 70 + 1);
+});
+
+it('restores indicators and opens the correct notes after a chapter leaves the window', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(api, 'listHighlights').mockResolvedValue([]);
+  vi.spyOn(api, 'listCodexEntries').mockResolvedValue([]);
+  const counts = { 'Luke 24': { 1: 1, 2: 1, 3: 1, 53: 1 }, 'John 1': { 1: 1 } };
+  const notes = vi.spyOn(api, 'getScriptureNotes').mockImplementation(async (ref, options) =>
+    options?.details ? [{ id: ref, body: 'Fixture ' + ref }] : counts[ref] || {});
+  vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    const [bibleBookShortTitle, chapter] = ref.split(' ');
+    return { verses: Object.keys(counts[ref] || { 1: 0 }).map(verseNr => ({
+      bibleBookShortTitle, chapter, verseNr, content: ref + ':' + verseNr,
+    })) };
+  });
+  const pane = reference => <ReaderPane module="NASB1995" reference={reference} focusMode isLoggedIn />;
+  const { container, rerender } = render(pane('Luke 24:1'));
+  await act(async () => {});
+  expect(notes).toHaveBeenCalledTimes(5);
+  for (const ref of ['John 1:1', 'John 2:1', 'John 3:1', 'John 2:1', 'John 1:1', 'Luke 24:1']) {
+    rerender(pane(ref));
+    await act(async () => {});
+    if (ref === 'John 3:1') expect(container.querySelector('[data-versekey="Luke-24-1"]')).toBeNull();
+  }
+  for (const [chapter, verses] of Object.entries(counts)) {
+    for (const n of Object.keys(verses)) {
+      const key = chapter.replace(' ', '-') + '-' + n;
+      const verse = container.querySelector('[data-versekey="' + key + '"]');
+      fireEvent.click(verse.querySelector('[aria-label="View 1 note"]'));
+      expect(await screen.findByRole('dialog', { name: 'Notes on ' + chapter + ':' + n })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    }
+  }
+});
+
+it('discards delayed chapters after changing translation and navigating elsewhere', async () => {
+  vi.spyOn(api, 'listCodexEntries').mockResolvedValue([]);
+  let finish;
+  vi.spyOn(api, 'getPassage').mockImplementation(async (module, ref) => {
+    if (module === 'NASB1995' && ref === 'Luke 23') await new Promise(resolve => { finish = resolve; });
+    const [bibleBookShortTitle, chapter] = ref.split(' ');
+    return { verses: [{ bibleBookShortTitle, chapter, verseNr: 1, content: module + ref }] };
+  });
+  const pane = (module, reference) => <ReaderPane module={module} reference={reference} focusMode />;
+  const { rerender } = render(pane('NASB1995', 'Luke 24:1'));
+  await screen.findByText('NASB1995John 1');
+  rerender(pane('ESV2011', 'Luke 24:1'));
+  await screen.findByText('ESV2011Luke 23');
+  rerender(pane('ESV2011', 'Gen 1:1'));
+  await screen.findByText('ESV2011Gen 2');
+  await act(async () => finish());
+  expect(screen.queryByText(/Luke/)).toBeNull();
 });

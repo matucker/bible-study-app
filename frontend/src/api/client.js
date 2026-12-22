@@ -54,7 +54,7 @@ export const api = {
   removeModule: (moduleCode) => request(`/modules/${encodeURIComponent(moduleCode)}`, { method: 'DELETE' }),
 
   // Bible text
-  getPassage: (module, ref) => request(`/bible/${encodeURIComponent(module)}/passage?ref=${encodeURIComponent(ref)}`),
+  getPassage: (module, ref, signal) => request(`/bible/${encodeURIComponent(module)}/passage?ref=${encodeURIComponent(ref)}`, { signal }),
   comparePassage: (modules, ref) => request('/bible/compare', { method: 'POST', body: JSON.stringify({ modules, ref }) }),
 
   // Search
