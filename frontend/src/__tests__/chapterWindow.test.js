@@ -115,3 +115,16 @@ it('bounds retry attempts and resumes on reconnect', async () => {
   await vi.advanceTimersByTimeAsync(1);
   expect(keys[0]).toBe('Luke|22');
 });
+
+it('fetches the next edge once before crossing without evicting the current window', async () => {
+  const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => response(ref));
+  const { reader, keys } = open('Luke', 22);
+  await settle();
+  for (let i = 0; i < 20; i++) reader.prefetch(-1);
+  await settle();
+  expect(get.mock.calls.at(-1)[1]).toBe('Luke 19');
+  expect(keys).toEqual(['Luke|20', 'Luke|21', 'Luke|22', 'Luke|23', 'Luke|24']);
+  reader.focus('Luke|21');
+  expect(keys[0]).toBe('Luke|19');
+  expect(get).toHaveBeenCalledTimes(6);
+});

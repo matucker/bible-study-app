@@ -173,14 +173,17 @@ function mockChapters(beforeLoad) {
   });
 }
 
-it('keeps a verse stationary when a prepend arrives during touch momentum', async () => {
+it.each(['settle', 'next swipe', 'ignored write'])('preserves a touch prepend through %s', async (scenario) => {
   let release;
   mockChapters(ref => ref === 'Luke 20' ? new Promise(resolve => { release = resolve; }) : null);
+  // Give the opening navigation a measured viewport before any neighbors arrive.
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
   const { container } = render(<ReaderPane module="NASB1995" reference="Luke 21:1" focusMode onScrollNavigate={vi.fn()} />);
   await act(async () => {});
   const root = container.firstElementChild;
   const top = root.firstElementChild;
   const verse = root.querySelector('[data-versekey="Luke-21-1"]');
+  Object.defineProperty(root, 'scrollHeight', { value: 3000 });
   root.scrollTop = 200;
   verse.getBoundingClientRect = () => ({
     top: 300 + (root.querySelector('[data-versekey="Luke-20-1"]') ? 800 : 0)
@@ -197,7 +200,23 @@ it('keeps a verse stationary when a prepend arrives during touch momentum', asyn
   await act(async () => vi.advanceTimersByTimeAsync(80));
   expect(root.scrollTop).toBe(175);
   expect(verse.getBoundingClientRect().top).toBe(125);
-  await act(async () => vi.advanceTimersByTimeAsync(100));
+  if (scenario === 'next swipe') {
+    // No quiet interval. Luke 20 must be reachable on this next gesture.
+    fireEvent.touchStart(root);
+  } else if (scenario === 'ignored write') {
+    let y = 175;
+    let ignore = true;
+    Object.defineProperty(root, 'scrollTop', {
+      get: () => y,
+      set: value => { if (!ignore) y = value; },
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(verse.getBoundingClientRect().top).toBe(125);
+    ignore = false;
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+  } else {
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+  }
   expect(root.scrollTop).toBe(975);
   expect(verse.getBoundingClientRect().top).toBe(125);
   expect(top.style.marginTop).toBe('');
