@@ -14,24 +14,25 @@ export function createChapterWindow(module, initial, { commit, canDrop, fail }) 
   const recent = new Map();
   let active = keyOf(initial);
   let direction = 1;
+  let prefetchedSide = 0;
   let disposed = false;
 
-  function needed(side) {
+  function needed(side, ahead = false) {
     if (!slots.length) return side === 0 ? initial : null;
     if (!side) return null;
     const index = slots.findIndex(slot => slot.key === active);
     const distance = side < 0 ? index : slots.length - 1 - index;
-    if (distance >= 2) return null;
-    if (slots.length === MAX_SLOTS && !canDrop(side < 0 ? slots.at(-1) : slots[0], side)) return null;
+    if (distance > 2 || (distance === 2 && !ahead)) return null;
+    if (!ahead && slots.length === MAX_SLOTS && !canDrop(side < 0 ? slots.at(-1) : slots[0], side)) return null;
     const edge = side < 0 ? slots[0] : slots.at(-1);
     return getAdjacentChapter(edge.book, edge.chapter, side);
   }
 
-  async function extend(side) {
-    const target = needed(side);
+  async function extend(side, ahead = false) {
+    const target = needed(side, ahead);
     if (!target) return;
     const key = keyOf(target);
-    if (pending.has(key) || retries.has(key)) return;
+    if (pending.has(key) || retries.has(key) || (ahead && recent.has(key))) return;
     const controller = new AbortController();
     pending.set(key, controller);
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -98,6 +99,13 @@ export function createChapterWindow(module, initial, { commit, canDrop, fail }) 
   window.addEventListener('online', recover);
   return {
     fill,
+    // Fetch one chapter beyond the rendered edge while moving. The normal
+    // commit-time check keeps it in the bounded cache until it is needed.
+    prefetch(side) {
+      if (disposed || !slots.length || prefetchedSide === side) return;
+      prefetchedSide = side;
+      extend(side, true);
+    },
     contains: slot => slots.includes(slot),
     retryFailed() {
       if ([...retries.values()].includes(null)) recover();
@@ -108,6 +116,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, fail }) 
       if (active !== key) {
         direction = Math.sign(index - slots.findIndex(slot => slot.key === active));
         active = key;
+        prefetchedSide = 0;
         recover();
       }
       return true;

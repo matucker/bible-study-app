@@ -126,7 +126,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
   const activeTab = row.tabs.find((t) => t.id === row.activeTabId) || null;
 
   const paneRef = row.type === 'bible'
-    ? (activeTab?.reference ?? focusedReference)
+    ? (shared.inactiveLayout ? null : activeTab?.reference ?? focusedReference)
     : focusedReference;
 
   const [hasMaps, setHasMaps] = useState(false);
@@ -720,6 +720,15 @@ export default function WorkspaceLayout({
   const [dragging, setDragging] = useState(null); // { colId, rowId }
   const [over, setOver] = useState(null);
   const [mobilePaneId, setMobilePaneId] = useState(null);
+  // Both layouts stay mounted. Only the current breakpoint should drive
+  // passage and map requests for the shared Bible tabs.
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const update = () => setDesktop(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const prevPaneIdsRef = useRef(null);
   const touchStartRef = useRef(null);
   const [quickNoteOpen, setQuickNoteOpen] = useState(false);
@@ -886,6 +895,7 @@ export default function WorkspaceLayout({
         // to Bible so the user sees the result immediately.
         const mobileShared = {
           ...shared,
+          inactiveLayout: desktop,
           onNavigate: (ref) => {
             shared.onNavigate(ref);
             if (biblePaneId) setMobilePaneId(biblePaneId);
@@ -1076,7 +1086,7 @@ export default function WorkspaceLayout({
           <div className="flex min-h-0 min-w-0 flex-col overflow-hidden" style={{ flex: col.flex }}>
             <Column
               col={col}
-              shared={shared}
+              shared={{ ...shared, inactiveLayout: !desktop }}
               layoutOps={layoutOps}
               containerRef={containerRef}
               primaryBiblePaneId={primaryBiblePaneId}
