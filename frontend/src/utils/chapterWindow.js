@@ -73,6 +73,9 @@ export function createChapterWindow(module, initial, { commit, canDrop, fail }) 
       else slots.push(slot);
       if (slots.length > MAX_SLOTS) dropped = side < 0 ? slots.pop() : slots.shift();
       commit(slot, side, dropped);
+      // A swipe can request lookahead while this same edge is in flight.
+      // Once it lands, warm the next chapter without growing the window.
+      if (side && prefetchedSide === side) extend(side, true);
     } else {
       dropped = slot;
     }

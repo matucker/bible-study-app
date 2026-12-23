@@ -173,60 +173,18 @@ function mockChapters(beforeLoad, verseNumbers = {}) {
   });
 }
 
-it.each(['settle', 'next swipe', 'ignored write'])('preserves a touch prepend through %s', async (scenario) => {
-  let release;
-  mockChapters(ref => ref === 'Luke 20' ? new Promise(resolve => { release = resolve; }) : null);
-  // Give the opening navigation a measured viewport before any neighbors arrive.
-  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
-  const { container } = render(<ReaderPane module="NASB1995" reference="Luke 21:1" focusMode onScrollNavigate={vi.fn()} />);
-  await act(async () => {});
-  const root = container.firstElementChild;
-  const top = root.firstElementChild;
-  const verse = root.querySelector('[data-versekey="Luke-21-1"]');
-  Object.defineProperty(root, 'scrollHeight', { value: 3000 });
-  root.scrollTop = 200;
-  verse.getBoundingClientRect = () => ({
-    top: 300 + (root.querySelector('[data-versekey="Luke-20-1"]') ? 800 : 0)
-      + (parseFloat(top.style.marginTop) || 0) - root.scrollTop,
-  });
-  fireEvent.touchStart(root);
-  fireEvent.touchEnd(root);
-  await act(async () => release());
-  expect(root.scrollTop).toBe(200);
-  expect(verse.getBoundingClientRect().top).toBe(100);
-  await act(async () => vi.advanceTimersByTimeAsync(80));
-  root.scrollTop = 175;
-  fireEvent.scroll(root);
-  await act(async () => vi.advanceTimersByTimeAsync(80));
-  expect(root.scrollTop).toBe(175);
-  expect(verse.getBoundingClientRect().top).toBe(125);
-  if (scenario === 'next swipe') {
-    // No quiet interval. Luke 20 must be reachable on this next gesture.
-    fireEvent.touchStart(root);
-  } else if (scenario === 'ignored write') {
-    let y = 175;
-    let ignore = true;
-    Object.defineProperty(root, 'scrollTop', {
-      get: () => y,
-      set: value => { if (!ignore) y = value; },
-    });
-    await act(async () => vi.advanceTimersByTimeAsync(100));
-    expect(verse.getBoundingClientRect().top).toBe(125);
-    ignore = false;
-    await act(async () => vi.advanceTimersByTimeAsync(250));
-  } else {
-    await act(async () => vi.advanceTimersByTimeAsync(100));
-  }
-  expect(root.scrollTop).toBe(975);
-  expect(verse.getBoundingClientRect().top).toBe(125);
-  expect(top.style.marginTop).toBe('');
-});
-
 it.each([
-  ['Luke 7', 12, 'Luke 6', 3500, 3],
-  ['Luke 1', 80, 'Mark 16', 1627, 1],
-  ['Mark 16', 20, 'Mark 15', 2683, 1],
-])('holds %s:%i when WebKit rolls back a chapter adjustment', async (chapter, number, previous, height, losses) => {
+  ['Luke 21', 1, 'Luke 20', 800, 'settle'],
+  ['Luke 21', 1, 'Luke 20', 800, 'next swipe'],
+  ['Luke 21', 1, 'Luke 20', 800, 'ignored write'],
+  ['Luke 7', 12, 'Luke 6', 3500, 'repeated rollback'],
+  ['Luke 1', 80, 'Mark 16', 1627, 'rollback'],
+  ['Mark 16', 20, 'Mark 15', 2683, 'rollback'],
+  ['Mark 2', 28, 'Matt 28', 768, 'moving rollback'],
+  ['Mark 1', 27, 'Matt 27', 2421, 'late rollback'],
+  ['Matt 27', 1, 'Matt 26', 2789, 'held touch'],
+  ['Matt 26', 1, 'Matt 25', 1691, 'held touch'],
+])('keeps %s:%i stable when %s adds %i pixels during %s', async (chapter, number, previous, height, scenario) => {
   let release;
   mockChapters(ref => ref === previous ? new Promise(resolve => { release = resolve; }) : null,
     { [chapter]: number });
@@ -236,44 +194,55 @@ it.each([
     focusMode onScrollNavigate={navigate} />);
   await act(async () => {});
   const root = container.firstElementChild;
+  const top = root.firstElementChild;
   const verse = root.querySelector(`[data-versekey="${chapter.replace(' ', '-')}-${number}"]`);
   const neighbor = () => root.querySelector(`[data-versekey="${previous.replace(' ', '-')}-1"]`);
-  let y = 200;
-  let resets = 0;
+  const space = () => parseFloat(top.style.height) + (parseFloat(top.style.marginTop) || 0);
+  const start = space() + 200;
+  let y = start;
+  let writes = 0;
   Object.defineProperties(root, {
-    scrollHeight: { value: 10000 },
+    scrollHeight: { get: () => space() + (neighbor() ? height : 0) + 3000 },
     scrollTop: {
       get: () => y,
       set(value) {
+        writes++;
+        if (scenario === 'ignored write') return;
         const old = y;
         y = value;
-        if (resets < losses) requestAnimationFrame(() => {
-          resets++;
-          y = old;
-          // The compositor may revert before delivering a scroll event.
-          if (resets % 2 === 0) fireEvent.scroll(root);
-        });
+        if (!scenario.includes('rollback') || writes > (scenario === 'repeated rollback' ? 3 : 1)) return;
+        setTimeout(() => {
+          y = old - (scenario === 'moving rollback' ? 12 : 0);
+          fireEvent.scroll(root);
+        }, scenario === 'late rollback' ? 95 : 16);
       },
     },
   });
-  const origin = () => 374 + (parseFloat(root.firstElementChild.style.marginTop) || 0) - y;
+  const origin = () => space() + 350 - y;
   verse.getBoundingClientRect = () => ({ height: 24, top: origin() + (neighbor() ? height : 0) });
   verse.getClientRects = () => [verse.getBoundingClientRect()];
   fireEvent.touchStart(root);
+  if (scenario === 'settle') fireEvent.touchEnd(root);
   await act(async () => release());
   neighbor().getClientRects = () => [{ height: 24, top: origin() }];
-  fireEvent.touchEnd(root);
-  for (let frame = 0; frame < 64; frame++) {
-    await act(async () => vi.advanceTimersByTimeAsync(16));
-    expect(verse.getBoundingClientRect().top).toBe(174);
+  expect(verse.getBoundingClientRect().top).toBe(150);
+  if (scenario !== 'held touch') {
+    if (scenario !== 'settle') fireEvent.touchEnd(root);
+    if (scenario === 'next swipe') fireEvent.touchStart(root);
+    y -= 12;
+    fireEvent.scroll(root);
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+    expect(verse.getBoundingClientRect().top).toBe(162);
+    expect(navigate).not.toHaveBeenCalled();
   }
-  expect(resets).toBe(losses);
-  expect(y).toBe(200 + height);
-  expect(navigate).not.toHaveBeenCalled();
-  y = 200;
+  // The preceding chapter must be reachable immediately, even with the
+  // finger still down. Model native scrolling clamped at zero.
+  y = Math.max(0, start - height);
   fireEvent.scroll(root);
   await act(async () => vi.advanceTimersByTimeAsync(32));
+  expect(neighbor().getClientRects()[0].top).toBe(150);
   expect(navigate).toHaveBeenCalledWith(previous + ':1');
+  expect(writes).toBe(0);
 });
 
 it('recovers at the bottom of John 1 after prefetch retries expire without an online event', async () => {
