@@ -114,6 +114,10 @@ it('restores indicators and opens the correct notes after a chapter leaves the w
   vi.stubGlobal('IntersectionObserver', undefined);
   vi.spyOn(api, 'listHighlights').mockResolvedValue([]);
   vi.spyOn(api, 'listCodexEntries').mockResolvedValue([]);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+    return this.dataset.slot ? { top: -100, bottom: -10, height: 90 } : new DOMRect();
+  });
   const counts = { 'Luke 24': { 1: 1, 2: 1, 3: 1, 53: 1 }, 'John 1': { 1: 1 } };
   const notes = vi.spyOn(api, 'getScriptureNotes').mockImplementation(async (ref, options) =>
     options?.details ? [{ id: ref, body: 'Fixture ' + ref }] : counts[ref] || {});
@@ -256,10 +260,89 @@ it('recovers at the bottom of John 1 after prefetch retries expire without an on
   Object.defineProperties(root, { clientHeight: { value: 500 }, scrollHeight: { value: 2000 } });
   await act(async () => vi.advanceTimersByTimeAsync(10000));
   expect(attempts).toBe(3);
+  expect(screen.getByRole('status')).toHaveTextContent('Waiting for John 2');
   expect(root.querySelector('[data-versekey="John-2-1"]')).toBeNull();
   root.scrollTop = 1499.75;
   fireEvent.scroll(root);
   await act(async () => vi.advanceTimersByTimeAsync(250));
   expect(attempts).toBe(4);
+  expect(screen.queryByRole('status')).toBeNull();
   expect(root.querySelector('[data-versekey="John-2-1"]')).toBeInTheDocument();
+});
+
+it('retains visible, selected and focused heading segments until release', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(api, 'listCodexEntries').mockResolvedValue([]);
+  vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => ({
+    verses: [1, 2].map(verseNr => ({
+      bibleBookShortTitle: 'Ps', chapter: Number(ref.split(' ')[1]), verseNr, absoluteVerseNr: verseNr,
+      titles: verseNr === 2 ? ['Heading'] : [], content: ref + ':' + verseNr,
+    })),
+  }));
+  const pane = chapter => <ReaderPane module="BSB" reference={'Ps ' + chapter + ':1'} focusMode />;
+  const { container, rerender } = render(pane(100));
+  await act(async () => {});
+  const root = container.firstElementChild;
+  Object.defineProperty(root, 'clientHeight', { value: 500 });
+  const [first, last] = root.querySelectorAll('[data-slot="Ps|98"]');
+  const above = () => ({ top: -100, bottom: -10, height: 90 });
+  first.getBoundingClientRect = above;
+  last.getBoundingClientRect = () => ({ top: -10, bottom: 10, height: 20 });
+  rerender(pane(101));
+  await act(async () => {});
+  expect(root.querySelector('[data-slot="Ps|103"]')).toBeInTheDocument();
+  expect(last).toBeInTheDocument();
+  const selection = window.getSelection();
+  selection.selectAllChildren(first.querySelector('[data-scripture-text]'));
+  last.getBoundingClientRect = above;
+  fireEvent(document, new Event('visibilitychange'));
+  expect(first).toBeInTheDocument();
+  expect(selection.toString()).toBe('Ps 98:1');
+  last.tabIndex = 0;
+  last.focus();
+  selection.removeAllRanges();
+  fireEvent(document, new Event('visibilitychange'));
+  expect(last).toBeInTheDocument();
+  act(() => last.blur());
+  expect(first).not.toBeInTheDocument();
+  expect(last).not.toBeInTheDocument();
+});
+
+it('absorbs delayed note wrapping without undoing a concurrent swipe', async () => {
+  let resize, release;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback) { this.callback = callback; }
+    observe(el) { if (el.dataset.readingLayout) resize = this.callback; }
+    disconnect() {}
+  });
+  vi.spyOn(api, 'listHighlights').mockResolvedValue([]);
+  vi.spyOn(api, 'listCodexEntries').mockResolvedValue([]);
+  vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => ({
+    verses: [1, 2].map(verseNr => ({
+      bibleBookShortTitle: 'Luke', chapter: Number(ref.split(' ')[1]), verseNr, content: ref + ':' + verseNr,
+    })),
+  }));
+  vi.spyOn(api, 'getScriptureNotes').mockImplementation(async ref =>
+    ref === 'Luke 12' ? new Promise(resolve => { release = resolve; }) : {});
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  const { container } = render(<ReaderPane module="BSB" reference="Luke 12:2" focusMode isLoggedIn />);
+  await act(async () => {});
+  const root = container.firstElementChild;
+  const top = root.firstElementChild;
+  const body = root.querySelector('[data-reading-layout]');
+  Object.defineProperty(body, 'clientWidth', { value: 600 });
+  const verse = body.querySelector('[data-versekey="Luke-12-2"]');
+  const initialMargin = parseFloat(top.style.marginTop);
+  const initialScroll = root.scrollTop;
+  verse.getBoundingClientRect = () => {
+    const delta = parseFloat(top.style.marginTop) - initialMargin - (root.scrollTop - initialScroll);
+    const y = 175 + delta + (body.querySelector('button') ? 52 : 0);
+    return { top: y, bottom: y + 24 };
+  };
+  act(() => resize());
+  root.scrollTop += 12;
+  await act(async () => release({ 1: 1 }));
+  act(() => resize());
+  expect(verse.getBoundingClientRect().top).toBe(163);
+  expect(root.scrollTop).toBe(initialScroll + 12);
 });

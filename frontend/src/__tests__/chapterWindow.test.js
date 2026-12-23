@@ -17,21 +17,22 @@ function response(ref) {
 
 function open(book, chapter, canDrop = () => true, atEdge) {
   const keys = [];
+  const onLimit = vi.fn();
   const reader = createChapterWindow('NASB1995', { book, chapter }, {
     canDrop, atEdge,
     fail: vi.fn(),
-    commit(slot, side, dropped) {
-      expect(slot.verses).toEqual(response(slot.key.replace('|', ' ')).verses);
-      if (dropped) expect(side < 0 ? keys.pop() : keys.shift()).toBe(dropped.key);
-      if (side < 0) keys.unshift(slot.key);
-      else keys.push(slot.key);
-      expect(keys.length).toBeLessThanOrEqual(5);
+    onLimit,
+    commit(slots, added) {
+      if (added) expect(added.verses).toEqual(response(added.key.replace('|', ' ')).verses);
+      keys.splice(0, keys.length, ...slots.map(slot => slot.key));
+      expect(new Set(keys).size).toBe(keys.length);
+      expect(keys.length).toBeLessThanOrEqual(9);
       queueMicrotask(reader.fill);
     },
   });
   windows.push(reader);
   reader.fill();
-  return { reader, keys };
+  return { reader, keys, onLimit };
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -60,7 +61,8 @@ it('rolls twenty chapters each way, defers visible trims and reuses evictions on
   const { keys, reader } = open('Ps', 100, () => safe);
   await settle();
   reader.focus('Ps|101');
-  expect(get).toHaveBeenCalledTimes(5);
+  await settle();
+  expect(keys).toEqual([98, 99, 100, 101, 102, 103].map(n => 'Ps|' + n));
   safe = true;
   reader.fill();
   await settle();
@@ -117,7 +119,7 @@ it('bounds retry attempts and resumes on reconnect', async () => {
 });
 
 it.each([[7, 6, 11, -1], [11, 12, 7, 1]])(
-  'renders cached Matthew %i neighbor %i when the opposite chapter clears after scrolling stops',
+  'renders cached Matthew %i neighbor %i before the opposite chapter clears',
   async (boundary, missing, opposite, side) => {
     vi.useFakeTimers();
     let clear = false;
@@ -127,11 +129,14 @@ it.each([[7, 6, 11, -1], [11, 12, 7, 1]])(
     reader.prefetch(side);
     await vi.advanceTimersByTimeAsync(1);
     reader.focus('Matt|' + boundary);
-    await vi.advanceTimersByTimeAsync(350);
-    expect(keys).not.toContain('Matt|' + missing);
+    expect(keys).toContain('Matt|' + missing);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(keys).toContain('Matt|' + opposite);
+    expect(vi.getTimerCount()).toBe(0);
     clear = true;
-    // No further scroll, touch or network event to wake the reader.
-    await vi.advanceTimersByTimeAsync(1000);
+    reader.fill();
+    expect(keys).toHaveLength(5);
+    expect(keys).not.toContain('Matt|' + opposite);
     expect(keys).toContain('Matt|' + missing);
     expect(get.mock.calls.filter(([, ref]) => ref === 'Matt ' + missing)).toHaveLength(1);
   },
@@ -233,4 +238,44 @@ it('fetches the next edge once before crossing without evicting the current wind
   reader.focus('Luke|21');
   expect(keys[0]).toBe('Luke|19');
   expect(get).toHaveBeenCalledTimes(6);
+});
+
+it.each([-1, 1])('bounds permanent layout failure and recovers in direction %i', async side => {
+  let safe = false;
+  const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => response(ref));
+  const { reader, keys, onLimit } = open('Ps', 100, () => safe);
+  await settle();
+  for (let i = 1; i <= 6; i++) {
+    expect(reader.focus('Ps|' + (100 + i * side))).toBe(true);
+    await settle();
+  }
+  for (let i = 0; i < 100; i++) reader.fill();
+  expect(keys).toHaveLength(9);
+  expect(get).toHaveBeenCalledTimes(9);
+  expect(onLimit).toHaveBeenCalledWith(side);
+  safe = true;
+  reader.fill();
+  await settle();
+  expect(onLimit).toHaveBeenLastCalledWith(0);
+  expect(keys).toEqual([-2, -1, 0, 1, 2].map(n => 'Ps|' + (100 + 6 * side + n)));
+});
+
+it('reverses across a book while the old direction is pending', async () => {
+  let release;
+  const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    if (ref === 'John 3') await new Promise(resolve => { release = resolve; });
+    return response(ref);
+  });
+  const { reader, keys } = open('Luke', 24);
+  await settle();
+  reader.focus('John|1');
+  reader.focus('Luke|23');
+  await settle();
+  release();
+  await settle();
+  expect(keys).toEqual(['Luke|21', 'Luke|22', 'Luke|23', 'Luke|24', 'John|1']);
+  reader.focus('John|1');
+  await settle();
+  expect(keys).toEqual(['Luke|23', 'Luke|24', 'John|1', 'John|2', 'John|3']);
+  expect(get.mock.calls.filter(([, ref]) => ref === 'John 3')).toHaveLength(1);
 });
