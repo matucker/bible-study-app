@@ -169,6 +169,7 @@ export default function ReaderPane({
   // ── continuous-reading refs ──────────────────────────────────────────────
   const chapters = useRef(null);
   const geometry = useRef(null);
+  const touchScrolling = useRef(false);
   const [scrollRoot, setScrollRoot] = useState(null);
   const scrollContainerRef = useRef(null);     // this component's root div
   const actualScrollRef    = useRef(null);     // resolved scroll ancestor (differs when noScroll=true)
@@ -335,6 +336,7 @@ export default function ReaderPane({
       if (!chapters.current?.focus(key)) {
         chapters.current?.dispose();
         prependScrollAnchor.current = null;
+        if (topSentinelRef.current) topSentinelRef.current.style.marginTop = '';
         lastEmittedKey.current = null;
         setVerses([]);
         setHighlightMap({});
@@ -494,7 +496,7 @@ export default function ReaderPane({
 
     function onWheel(event) {
       if (!scrollNavigateRef.current || !event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      retryFailed();
+      chapters.current?.retryFailed();
       const { deltaMode, deltaX, deltaY } = event;
       if (Math.abs(deltaY) <= Math.abs(deltaX)) return;
 
@@ -525,23 +527,65 @@ export default function ReaderPane({
       focusVerse(adjacent.key);
     }
 
+    // A write to scrollTop during iOS momentum can be discarded by the
+    // compositor. Keep the content stationary with a temporary margin and
+    // transfer it to the scroll position once the gesture has settled.
+    let touching = false;
+    let moved = false;
+    function settle() {
+      const remaining = container.scrollHeight - container.clientHeight - container.scrollTop;
+      if (!touching && container.clientHeight && (remaining <= 1 || container.scrollTop <= 1)) {
+        // A fling may reach the edge after background retries have run out.
+        geometry.current = null;
+        chapters.current?.retryFailed();
+      }
+      if (moved) evaluate();
+      if (touching) return;
+      moved = false;
+      touchScrolling.current = false;
+      const top = topSentinelRef.current;
+      const margin = parseFloat(top?.style.marginTop);
+      if (!margin) return;
+      const position = container.scrollTop - margin;
+      top.style.marginTop = '';
+      geometry.current = null;
+      container.scrollTop = position;
+      reflowScrollTop.current = container.scrollTop;
+    }
+
+    function onTouchStart() {
+      touching = true;
+      touchScrolling.current = true;
+      chapters.current?.retryFailed();
+    }
+
+    function onTouchEnd() {
+      touching = false;
+      clearTimeout(endTimer);
+      endTimer = setTimeout(settle, 100);
+    }
+
     function onScroll() {
+      moved = true;
       if (!raf) {
         raf = requestAnimationFrame(() => { raf = null; evaluate(); });
       }
       clearTimeout(endTimer);
-      endTimer = setTimeout(evaluate, 100);
+      endTimer = setTimeout(settle, 100);
     }
 
-    function retryFailed() {
-      chapters.current?.retryFailed();
-    }
-    container.addEventListener('touchstart', retryFailed, { passive: true });
+    container.addEventListener('touchstart', onTouchStart, { passive: true });
+    container.addEventListener('touchend', onTouchEnd, { passive: true });
+    container.addEventListener('touchcancel', onTouchEnd, { passive: true });
     container.addEventListener('scroll', onScroll, { passive: true });
     container.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       clearTimeout(endTimer);
-      container.removeEventListener('touchstart', retryFailed);
+      touchScrolling.current = false;
+      if (topSentinelRef.current) topSentinelRef.current.style.marginTop = '';
+      container.removeEventListener('touchstart', onTouchStart);
+      container.removeEventListener('touchend', onTouchEnd);
+      container.removeEventListener('touchcancel', onTouchEnd);
       container.removeEventListener('scroll', onScroll);
       container.removeEventListener('wheel', onWheel);
       if (raf) cancelAnimationFrame(raf);
@@ -562,6 +606,11 @@ export default function ReaderPane({
     const newContentTop = anchor.el.getBoundingClientRect().top + container.scrollTop - containerTop;
     const delta = newContentTop - anchor.savedContentTop;
     if (anchor.el.isConnected && Math.abs(delta) >= 0.5) {
+      if (touchScrolling.current) {
+        const top = topSentinelRef.current;
+        top.style.marginTop = `${(parseFloat(top.style.marginTop) || 0) - delta}px`;
+        return;
+      }
       container.scrollTop += delta;
       reflowScrollTop.current = container.scrollTop;
     }
