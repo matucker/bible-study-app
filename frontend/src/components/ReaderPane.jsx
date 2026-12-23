@@ -174,6 +174,8 @@ export default function ReaderPane({
   const chapters = useRef(null);
   const geometry = useRef(null);
   const touchScrolling = useRef(false);
+  const transferOffset = useRef(null);
+  const verifyOffset = useRef(null);
   const [scrollRoot, setScrollRoot] = useState(null);
   const scrollContainerRef = useRef(null);     // this component's root div
   const actualScrollRef    = useRef(null);     // resolved scroll ancestor (differs when noScroll=true)
@@ -253,13 +255,17 @@ export default function ReaderPane({
 
   // ── chapter loader ───────────────────────────────────────────────────────
 
+  function readingAnchor() {
+    return verseRefs.current.get(lastEmittedKey.current) || selectionContentRef.current?.querySelector('[data-versekey]');
+  }
+
   const commitChapter = useCallback((slot, side, trimmed) => {
     const { book, chapter, verses: newVerses } = slot;
     setLoading(false);
     setError(null);
     if (side < 0 || (side > 0 && trimmed)) {
       const container = actualScrollRef.current;
-      const el = verseRefs.current.get(lastEmittedKey.current) || selectionContentRef.current?.querySelector('[data-versekey]');
+      const el = readingAnchor();
       if (container && el) {
         prependScrollAnchor.current = {
           el,
@@ -354,6 +360,7 @@ export default function ReaderPane({
         chapters.current.fill();
       } else if (emitted) return;
 
+      verifyOffset.current = null;
       const verse = parseInt(reference.split(':')[1], 10);
       const target = `${parsed.book}-${parsed.chapter}-${verse || 1}`;
       pendingScroll.current = { target, explicit: Boolean(verse) };
@@ -451,7 +458,7 @@ export default function ReaderPane({
     scrollNavigateRef.current = onScrollNavigate || onNavigate;
   }, [onScrollNavigate, onNavigate]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = actualScrollRef.current;
     if (!focusMode || !container) return;
     let raf = null;
@@ -499,6 +506,7 @@ export default function ReaderPane({
     }
 
     function evaluate() {
+      if (verifyOffset.current?.()) return;
       if (container.scrollTop < 600 || container.scrollHeight - container.clientHeight - container.scrollTop < 600) {
         chapters.current?.fill();
       }
@@ -550,24 +558,52 @@ export default function ReaderPane({
     let touching = false;
     let moved = false;
     let restoreTimer;
-    function restorePosition(retry = true) {
+    let verifyFrame;
+    function restorePosition(retries = 3) {
       if (touching) return;
       const top = topSentinelRef.current;
       const margin = parseFloat(top?.style.marginTop);
       if (!margin) return;
-      const position = container.scrollTop - margin;
+      clearTimeout(restoreTimer);
+      const verse = readingAnchor();
+      const savedTop = verse?.getBoundingClientRect().top;
+      const before = container.scrollTop;
+      const position = before - margin;
       top.style.marginTop = '';
       geometry.current = null;
       container.scrollTop = position;
       reflowScrollTop.current = container.scrollTop;
-      // A touch can outlast the last scroll event. If WebKit ignored the
-      // write, keep the offset in layout instead of exposing a chapter jump.
-      const residual = container.scrollTop - position;
-      if (Math.abs(residual) >= 1 && position >= 0 && position <= container.scrollHeight - container.clientHeight) {
-        top.style.marginTop = `${residual}px`;
-        if (retry) restoreTimer = setTimeout(() => restorePosition(false), 250);
+
+      // WebKit can acknowledge a write and restore the old coordinate a
+      // frame later. Check before tracking focus so a rollback can't load
+      // another chapter. Any other movement belongs to the reader.
+      let frames = 3;
+      function check() {
+        if (verifyOffset.current !== check) return;
+        const current = container.scrollTop;
+        if (Math.abs(current - position) < 1) return true;
+        verifyOffset.current = null;
+        if (!verse?.isConnected || Math.abs(current - before) >= 1 ||
+            position < 0 || position > container.scrollHeight - container.clientHeight) return;
+        const drift = savedTop - verse.getBoundingClientRect().top;
+        if (Math.abs(drift - margin) >= 1) return;
+        top.style.marginTop = `${drift}px`;
+        geometry.current = null;
+        reflowScrollTop.current = container.scrollTop;
+        if (retries && !touching) restoreTimer = setTimeout(() => restorePosition(retries - 1), 250);
+        return true;
       }
+      function verify() {
+        check();
+        if (verifyOffset.current !== check) return;
+        if (frames-- > 0) verifyFrame = requestAnimationFrame(verify);
+        else verifyOffset.current = null;
+      }
+      cancelAnimationFrame(verifyFrame);
+      verifyOffset.current = check;
+      verify();
     }
+    transferOffset.current = restorePosition;
 
     function settle() {
       const remaining = container.scrollHeight - container.clientHeight - container.scrollTop;
@@ -600,7 +636,7 @@ export default function ReaderPane({
       clearTimeout(restoreTimer);
       // Closely spaced swipes can keep postponing settle forever. Reclaim
       // the previous gesture's offset before the next one moves the text.
-      restorePosition(false);
+      restorePosition(0);
       touching = true;
       touchScrolling.current = true;
       chapters.current?.retryFailed();
@@ -613,6 +649,9 @@ export default function ReaderPane({
     }
 
     function onScroll() {
+      if (verifyOffset.current?.()) return;
+      // A rollback can also queue a scroll event after the frame check.
+      if (!touchScrolling.current && container.scrollTop === reflowScrollTop.current) return;
       clearTimeout(restoreTimer);
       moved = true;
       if (!raf) {
@@ -630,6 +669,9 @@ export default function ReaderPane({
     return () => {
       clearTimeout(endTimer);
       clearTimeout(restoreTimer);
+      cancelAnimationFrame(verifyFrame);
+      transferOffset.current = null;
+      verifyOffset.current = null;
       touchScrolling.current = false;
       if (topSentinelRef.current) topSentinelRef.current.style.marginTop = '';
       container.removeEventListener('touchstart', onTouchStart);
@@ -655,13 +697,9 @@ export default function ReaderPane({
     const newContentTop = anchor.el.getBoundingClientRect().top + container.scrollTop - containerTop;
     const delta = newContentTop - anchor.savedContentTop;
     if (anchor.el.isConnected && Math.abs(delta) >= 0.5) {
-      if (touchScrolling.current) {
-        const top = topSentinelRef.current;
-        top.style.marginTop = `${(parseFloat(top.style.marginTop) || 0) - delta}px`;
-        return;
-      }
-      container.scrollTop += delta;
-      reflowScrollTop.current = container.scrollTop;
+      const top = topSentinelRef.current;
+      top.style.marginTop = `${(parseFloat(top.style.marginTop) || 0) - delta}px`;
+      if (!touchScrolling.current) transferOffset.current?.();
     }
   }, [verses]);
 

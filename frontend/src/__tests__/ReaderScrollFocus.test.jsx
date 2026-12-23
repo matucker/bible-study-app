@@ -162,14 +162,14 @@ it('discards delayed chapters after changing translation and navigating elsewher
   expect(screen.queryByText(/Luke/)).toBeNull();
 });
 
-function mockChapters(beforeLoad) {
+function mockChapters(beforeLoad, verseNumbers = {}) {
   vi.useFakeTimers();
   vi.stubGlobal('IntersectionObserver', undefined);
   vi.spyOn(api, 'listCodexEntries').mockResolvedValue([]);
   vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
     await beforeLoad(ref);
     const [bibleBookShortTitle, chapter] = ref.split(' ');
-    return { verses: [{ bibleBookShortTitle, chapter, verseNr: 1, content: ref }] };
+    return { verses: [{ bibleBookShortTitle, chapter, verseNr: verseNumbers[ref] || 1, content: ref }] };
   });
 }
 
@@ -220,6 +220,60 @@ it.each(['settle', 'next swipe', 'ignored write'])('preserves a touch prepend th
   expect(root.scrollTop).toBe(975);
   expect(verse.getBoundingClientRect().top).toBe(125);
   expect(top.style.marginTop).toBe('');
+});
+
+it.each([
+  ['Luke 7', 12, 'Luke 6', 3500, 3],
+  ['Luke 1', 80, 'Mark 16', 1627, 1],
+  ['Mark 16', 20, 'Mark 15', 2683, 1],
+])('holds %s:%i when WebKit rolls back a chapter adjustment', async (chapter, number, previous, height, losses) => {
+  let release;
+  mockChapters(ref => ref === previous ? new Promise(resolve => { release = resolve; }) : null,
+    { [chapter]: number });
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  const navigate = vi.fn();
+  const { container } = render(<ReaderPane module="NASB1995" reference={chapter + ':' + number}
+    focusMode onScrollNavigate={navigate} />);
+  await act(async () => {});
+  const root = container.firstElementChild;
+  const verse = root.querySelector(`[data-versekey="${chapter.replace(' ', '-')}-${number}"]`);
+  const neighbor = () => root.querySelector(`[data-versekey="${previous.replace(' ', '-')}-1"]`);
+  let y = 200;
+  let resets = 0;
+  Object.defineProperties(root, {
+    scrollHeight: { value: 10000 },
+    scrollTop: {
+      get: () => y,
+      set(value) {
+        const old = y;
+        y = value;
+        if (resets < losses) requestAnimationFrame(() => {
+          resets++;
+          y = old;
+          // The compositor may revert before delivering a scroll event.
+          if (resets % 2 === 0) fireEvent.scroll(root);
+        });
+      },
+    },
+  });
+  const origin = () => 374 + (parseFloat(root.firstElementChild.style.marginTop) || 0) - y;
+  verse.getBoundingClientRect = () => ({ height: 24, top: origin() + (neighbor() ? height : 0) });
+  verse.getClientRects = () => [verse.getBoundingClientRect()];
+  fireEvent.touchStart(root);
+  await act(async () => release());
+  neighbor().getClientRects = () => [{ height: 24, top: origin() }];
+  fireEvent.touchEnd(root);
+  for (let frame = 0; frame < 64; frame++) {
+    await act(async () => vi.advanceTimersByTimeAsync(16));
+    expect(verse.getBoundingClientRect().top).toBe(174);
+  }
+  expect(resets).toBe(losses);
+  expect(y).toBe(200 + height);
+  expect(navigate).not.toHaveBeenCalled();
+  y = 200;
+  fireEvent.scroll(root);
+  await act(async () => vi.advanceTimersByTimeAsync(32));
+  expect(navigate).toHaveBeenCalledWith(previous + ':1');
 });
 
 it('recovers at the bottom of John 1 after prefetch retries expire without an online event', async () => {
