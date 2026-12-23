@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api/client.js';
 import { BibleReadingLayoutContext } from '../contexts/BibleReadingLayoutContext.js';
@@ -122,6 +122,10 @@ function extractStrongsData(target) {
 
 // ─── component ────────────────────────────────────────────────────────────────
 
+const VerseText = memo(function VerseText({ content, entries }) {
+  return <span data-scripture-text dangerouslySetInnerHTML={{ __html: annotateCodexRefs(content, entries) }} />;
+});
+
 export default function ReaderPane({
   module,
   reference,
@@ -182,6 +186,7 @@ export default function ReaderPane({
   const prependScrollAnchor = useRef(null);    // { el, savedTop } — compensate scroll after prepend/trim
   const lastEmittedKey      = useRef(null);     // dedup: verseKey last emitted by scroll tracker
   const scrollEmission = useRef(null);
+  const pendingSync = useRef(null);
   const pendingScroll = useRef(null);
 
   useLayoutEffect(() => {
@@ -324,6 +329,7 @@ export default function ReaderPane({
   }, [focusMode, module, refreshNonce, commitChapter]);
 
   useLayoutEffect(() => {
+    pendingSync.current = null;
     if (!module || !reference) return;
     let cancelled = false;
 
@@ -452,16 +458,27 @@ export default function ReaderPane({
     let endTimer = null;
     let wheelScrollTop = null;
 
+    function syncVerse(ref) {
+      scrollEmission.current = ref;
+      scrollNavigateRef.current?.(ref);
+    }
+
     function focusVerse(verseKey) {
       const emit = scrollNavigateRef.current;
       if (!emit || !verseKey || verseKey === lastEmittedKey.current) return;
+      const previous = lastEmittedKey.current?.split('-');
       lastEmittedKey.current = verseKey;
-      const [book, chapter] = verseKey.split('-');
+      const [book, chapter, verse] = verseKey.split('-');
       chapters.current?.focus(`${book}|${chapter}`);
+      if (previous && previous[0] === book && previous[1] === chapter) {
+        chapters.current?.prefetch(Number(verse) > Number(previous[2]) ? 1 : -1);
+      }
       if (!secondary) {
         const ref = verseKeyToRef(verseKey);
-        scrollEmission.current = ref;
-        emit(ref);
+        // Highlight and prefetch immediately. Avoid making both workspace
+        // layouts and all linked resources follow every frame of a fling.
+        if (noScroll && touchScrolling.current) pendingSync.current = ref;
+        else syncVerse(ref);
       }
       setFocusedVerseKey(verseKey);
     }
@@ -532,17 +549,9 @@ export default function ReaderPane({
     // transfer it to the scroll position once the gesture has settled.
     let touching = false;
     let moved = false;
-    function settle() {
-      const remaining = container.scrollHeight - container.clientHeight - container.scrollTop;
-      if (!touching && container.clientHeight && (remaining <= 1 || container.scrollTop <= 1)) {
-        // A fling may reach the edge after background retries have run out.
-        geometry.current = null;
-        chapters.current?.retryFailed();
-      }
-      if (moved) evaluate();
+    let restoreTimer;
+    function restorePosition(retry = true) {
       if (touching) return;
-      moved = false;
-      touchScrolling.current = false;
       const top = topSentinelRef.current;
       const margin = parseFloat(top?.style.marginTop);
       if (!margin) return;
@@ -551,9 +560,47 @@ export default function ReaderPane({
       geometry.current = null;
       container.scrollTop = position;
       reflowScrollTop.current = container.scrollTop;
+      // A touch can outlast the last scroll event. If WebKit ignored the
+      // write, keep the offset in layout instead of exposing a chapter jump.
+      const residual = container.scrollTop - position;
+      if (Math.abs(residual) >= 1 && position >= 0 && position <= container.scrollHeight - container.clientHeight) {
+        top.style.marginTop = `${residual}px`;
+        if (retry) restoreTimer = setTimeout(() => restorePosition(false), 250);
+      }
+    }
+
+    function settle() {
+      const remaining = container.scrollHeight - container.clientHeight - container.scrollTop;
+      if (!touching && container.clientHeight && (remaining <= 1 || container.scrollTop <= 1)) {
+        // A fling may reach the edge after background retries have run out.
+        geometry.current = null;
+        chapters.current?.retryFailed();
+      }
+      if (moved) evaluate();
+      if (pendingSync.current) {
+        syncVerse(pendingSync.current);
+        pendingSync.current = null;
+      }
+      if (touching) return;
+      moved = false;
+      // Keep a quiet interval between linked-pane updates and moving the
+      // scroll origin. Near the top, make prepended text reachable sooner.
+      if (touchScrolling.current && container.scrollTop > container.clientHeight) {
+        restoreTimer = setTimeout(() => {
+          touchScrolling.current = false;
+          restorePosition();
+        }, 150);
+      } else {
+        touchScrolling.current = false;
+        restorePosition();
+      }
     }
 
     function onTouchStart() {
+      clearTimeout(restoreTimer);
+      // Closely spaced swipes can keep postponing settle forever. Reclaim
+      // the previous gesture's offset before the next one moves the text.
+      restorePosition(false);
       touching = true;
       touchScrolling.current = true;
       chapters.current?.retryFailed();
@@ -566,6 +613,7 @@ export default function ReaderPane({
     }
 
     function onScroll() {
+      clearTimeout(restoreTimer);
       moved = true;
       if (!raf) {
         raf = requestAnimationFrame(() => { raf = null; evaluate(); });
@@ -581,6 +629,7 @@ export default function ReaderPane({
     container.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       clearTimeout(endTimer);
+      clearTimeout(restoreTimer);
       touchScrolling.current = false;
       if (topSentinelRef.current) topSentinelRef.current.style.marginTop = '';
       container.removeEventListener('touchstart', onTouchStart);
@@ -590,7 +639,7 @@ export default function ReaderPane({
       container.removeEventListener('wheel', onWheel);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [focusMode, secondary, scrollRoot]);
+  }, [focusMode, secondary, scrollRoot, noScroll]);
 
   // ── scroll position compensation after prepend / trim ───────────────────
   // Runs synchronously after commit so the correction is invisible to the user.
@@ -1094,7 +1143,7 @@ export default function ReaderPane({
                       >
                         {renderVerseLabel(v, verseKey, 'mr-1 cursor-pointer select-none text-xs text-pageAccent hover:text-brass')}
                         <span className="bible-verse-body">
-                          <span data-scripture-text dangerouslySetInnerHTML={{ __html: annotateCodexRefs(v.content, codexEntries) }} />
+                          <VerseText content={v.content} entries={codexEntries} />
                         </span>{' '}
                       </span>
                     );
