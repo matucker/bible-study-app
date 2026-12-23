@@ -1,4 +1,4 @@
-import { api } from '../api/client.js';
+import { readChapter } from './readChapter.js';
 import { getAdjacentChapter } from './bibleBooks.js';
 
 const MAX_SLOTS = 5;
@@ -60,14 +60,11 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
         const cancelled = new Promise((_, reject) => {
           signal.addEventListener('abort', () => reject(new Error('Chapter request timed out')), { once: true });
         });
-        const result = await Promise.race([
-          api.getPassage(module, `${target.book} ${target.chapter}`, signal),
+        verses = await Promise.race([
+          readChapter(module, target.book, target.chapter, signal),
           cancelled,
         ]);
-        // SWORD can include the next book in a single-chapter book response.
-        verses = result.verses?.filter(v => v.bibleBookShortTitle === target.book && Number(v.chapter) === target.chapter);
       }
-      if (!verses?.length) throw new Error('Chapter unavailable');
     } catch (error) {
       const wanted = needed(side);
       if (disposed || !wanted || keyOf(wanted) !== key) return;
