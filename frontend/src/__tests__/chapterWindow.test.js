@@ -116,6 +116,24 @@ it('bounds retry attempts and resumes on reconnect', async () => {
   expect(keys[0]).toBe('Luke|22');
 });
 
+it('keeps prefetching toward Matthew 25 when a swipe overlaps a pending chapter', async () => {
+  let release;
+  const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    if (ref === 'Matt 26') await new Promise(resolve => { release = resolve; });
+    return response(ref);
+  });
+  const { reader, keys } = open('Mark', 1);
+  await settle();
+  reader.focus('Matt|28');
+  reader.prefetch(-1);
+  release();
+  await settle();
+  expect(keys[0]).toBe('Matt|26');
+  expect(get.mock.calls.filter(([, ref]) => ref === 'Matt 25')).toHaveLength(1);
+  reader.focus('Matt|27');
+  expect(keys[0]).toBe('Matt|25');
+});
+
 it('fetches the next edge once before crossing without evicting the current window', async () => {
   const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => response(ref));
   const { reader, keys } = open('Luke', 22);
