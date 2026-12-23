@@ -227,17 +227,17 @@ it('keeps prefetching toward Matthew 25 when a swipe overlaps a pending chapter'
   expect(keys[0]).toBe('Matt|25');
 });
 
-it('fetches the next edge once before crossing without evicting the current window', async () => {
+it('preloads two chapters once before crossing without evicting the current window', async () => {
   const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => response(ref));
   const { reader, keys } = open('Luke', 22);
   await settle();
   for (let i = 0; i < 20; i++) reader.prefetch(-1);
   await settle();
-  expect(get.mock.calls.at(-1)[1]).toBe('Luke 19');
+  expect(get.mock.calls.slice(5).map(([, ref]) => ref)).toEqual(['Luke 19', 'Luke 18']);
   expect(keys).toEqual(['Luke|20', 'Luke|21', 'Luke|22', 'Luke|23', 'Luke|24']);
   reader.focus('Luke|21');
   expect(keys[0]).toBe('Luke|19');
-  expect(get).toHaveBeenCalledTimes(6);
+  expect(get).toHaveBeenCalledTimes(7);
 });
 
 it.each([-1, 1])('bounds permanent layout failure and recovers in direction %i', async side => {
@@ -278,4 +278,54 @@ it('reverses across a book while the old direction is pending', async () => {
   await settle();
   expect(keys).toEqual(['Luke|23', 'Luke|24', 'John|1', 'John|2', 'John|3']);
   expect(get.mock.calls.filter(([, ref]) => ref === 'John 3')).toHaveLength(1);
+});
+
+it.each([
+  ['Mark', 14, 13, 10, 9],
+  ['Luke', 18, 17, 14, 13],
+  ['Matt', 10, 11, 14, 15],
+])('starts a second %s request before the leading request completes', async (book, start, next, slow, early) => {
+  let release;
+  const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    if (ref === book + ' ' + slow) await new Promise(resolve => { release = resolve; });
+    return response(ref);
+  });
+  const { reader, keys } = open(book, start);
+  const side = next - start;
+  await settle();
+  reader.prefetch(side);
+  await settle();
+  reader.focus(book + '|' + next);
+  for (let i = 0; i < 20; i++) reader.prefetch(side);
+  await settle();
+  const earlyCalls = () => get.mock.calls.filter(([, ref]) => ref === book + ' ' + early);
+  expect(earlyCalls()).toHaveLength(1);
+  expect(keys).not.toContain(book + '|' + early);
+  expect(get).toHaveBeenCalledTimes(8);
+  release();
+  await settle();
+  reader.focus(book + '|' + (next + side));
+  reader.focus(book + '|' + (next + 2 * side));
+  await settle();
+  expect(keys).toEqual([-2, -1, 0, 1, 2].map(n => book + '|' + (next + 2 * side + n)));
+  expect(earlyCalls()).toHaveLength(1);
+});
+
+it('bounds overlapping lookahead on reversals and ignores both sides after disposal', async () => {
+  const pending = [];
+  const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref, signal) => {
+    if (pending.length || ref === 'Mark 11') await new Promise(resolve => pending.push({ signal, resolve }));
+    return response(ref);
+  });
+  const { reader, keys } = open('Mark', 14);
+  await settle();
+  for (let i = 0; i < 30; i++) reader.prefetch(i % 2 ? 1 : -1);
+  expect(get.mock.calls.slice(5).map(([, ref]) => ref)).toEqual(['Mark 11', 'Mark 10', 'Luke 1', 'Luke 2']);
+  reader.dispose();
+  for (const { signal, resolve } of pending.reverse()) {
+    expect(signal.aborted).toBe(true);
+    resolve();
+  }
+  await settle();
+  expect(keys).toEqual(['Mark|12', 'Mark|13', 'Mark|14', 'Mark|15', 'Mark|16']);
 });

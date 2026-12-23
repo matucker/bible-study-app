@@ -64,11 +64,25 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     return getAdjacentChapter(edge.book, edge.chapter, side);
   }
 
-  async function extend(side, ahead = false) {
-    const target = needed(side, ahead);
+  function isNeeded(side, key) {
+    const wanted = needed(side);
+    return wanted && keyOf(wanted) === key;
+  }
+
+  // Overlap the next two reads in the direction of travel. A slow first
+  // request must not serialize the second. Only adjacent replies can commit.
+  function preload(side) {
+    let target = needed(side, true);
+    for (let i = 0; target && i < 2; i++) {
+      if (!recent.has(keyOf(target))) extend(side, target);
+      target = getAdjacentChapter(target.book, target.chapter, side);
+    }
+  }
+
+  async function extend(side, target = needed(side)) {
     if (!target) return;
     const key = keyOf(target);
-    if (pending.has(key) || retries.has(key) || (ahead && recent.has(key))) return;
+    if (pending.has(key) || retries.has(key)) return;
     const controller = new AbortController();
     pending.set(key, controller);
     // A stalled prefetch owns the same key a swipe needs. Give the first
@@ -90,8 +104,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
         ]);
       }
     } catch (error) {
-      const wanted = needed(side);
-      if (disposed || !wanted || keyOf(wanted) !== key) return;
+      if (disposed || !isNeeded(side, key)) return;
       if (!side) fail(error.message);
       const attempts = failures.get(key) || 0;
       failures.set(key, attempts + 1);
@@ -114,15 +127,12 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     if (disposed) return;
     failures.delete(key);
     recent.delete(key);
-    const wanted = needed(side);
     const slot = { ...target, key, verses };
-    if (wanted && keyOf(wanted) === key) {
+    if (isNeeded(side, key)) {
       if (side < 0) slots.unshift(slot);
       else slots.push(slot);
       publish(slot);
-      // A swipe can request lookahead while this same edge is in flight.
-      // Once it lands, warm the next chapter without growing the window.
-      if (side && prefetchedSide === side) extend(side, true);
+      if (side && prefetchedSide === side) preload(side);
     } else {
       remember(slot);
     }
@@ -146,12 +156,10 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
   window.addEventListener('online', recover);
   return {
     fill,
-    // Fetch one chapter beyond the rendered edge while moving. The normal
-    // commit-time check keeps it in the bounded cache until it is needed.
     prefetch(side) {
       if (disposed || !slots.length || prefetchedSide === side) return;
       prefetchedSide = side;
-      extend(side, true);
+      preload(side);
     },
     contains: slot => slots.includes(slot),
     retryFailed() {
