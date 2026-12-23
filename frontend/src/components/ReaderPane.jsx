@@ -489,6 +489,7 @@ export default function ReaderPane({
     let raf = null;
     let endTimer = null;
     let wheelScrollTop = null;
+    let lastTop = container.scrollTop;
 
     function syncVerse(ref) {
       scrollEmission.current = ref;
@@ -498,13 +499,9 @@ export default function ReaderPane({
     function focusVerse(verseKey) {
       const emit = scrollNavigateRef.current;
       if (!emit || !verseKey || verseKey === lastEmittedKey.current) return;
-      const previous = lastEmittedKey.current?.split('-');
       lastEmittedKey.current = verseKey;
-      const [book, chapter, verse] = verseKey.split('-');
+      const [book, chapter] = verseKey.split('-');
       chapters.current?.focus(`${book}|${chapter}`);
-      if (previous && previous[0] === book && previous[1] === chapter) {
-        chapters.current?.prefetch(Number(verse) > Number(previous[2]) ? 1 : -1);
-      }
       if (!secondary) {
         const ref = verseKeyToRef(verseKey);
         // Highlight and prefetch immediately. Avoid making both workspace
@@ -539,11 +536,16 @@ export default function ReaderPane({
       }
       if (!scrollNavigateRef.current || container.scrollTop === reflowScrollTop.current ||
           container.scrollTop === wheelScrollTop) return;
+      // A long verse can span a full swipe. Start reading ahead on motion,
+      // even when the focus line has not crossed another verse yet.
+      const side = Math.sign(container.scrollTop - (reflowScrollTop.current ?? lastTop));
+      lastTop = container.scrollTop;
       reflowScrollTop.current = null;
       wheelScrollTop = null;
       pendingScroll.current = null;
       const points = focusPoints();
       focusVerse(points[verseFocusIndex(points, focusLine())]?.key);
+      if (side) chapters.current?.prefetch(side);
     }
 
     function onWheel(event) {
@@ -576,7 +578,10 @@ export default function ReaderPane({
       const inset = nextAfter ? Math.min(1, (nextAfter.top - adjacent.top) / 2) : 1;
       container.scrollTop += adjacent.top + inset - line;
       wheelScrollTop = container.scrollTop;
+      lastTop = wheelScrollTop;
+      reflowScrollTop.current = null;
       focusVerse(adjacent.key);
+      chapters.current?.prefetch(step);
     }
 
     let touching = false;

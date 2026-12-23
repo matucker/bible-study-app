@@ -346,3 +346,23 @@ it('absorbs delayed note wrapping without undoing a concurrent swipe', async () 
   expect(verse.getBoundingClientRect().top).toBe(163);
   expect(root.scrollTop).toBe(initialScroll + 12);
 });
+
+it('starts upward lookahead while the same long verse is still active', async () => {
+  mockChapters(() => null);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  const navigate = vi.fn();
+  const { container } = render(<ReaderPane module="BSB" reference="Mark 14:1" focusMode onScrollNavigate={navigate} />);
+  await act(async () => {});
+  const root = container.firstElementChild;
+  const verse = root.querySelector('[data-versekey="Mark-14-1"]');
+  verse.getClientRects = () => [{ top: 50, height: 400 }];
+  const requests = () => api.getPassage.mock.calls.map(([, ref]) => ref);
+  expect(requests()).toHaveLength(5);
+  fireEvent.touchStart(root);
+  root.scrollTop -= 12;
+  fireEvent.scroll(root);
+  await act(async () => vi.advanceTimersByTimeAsync(32));
+  expect(navigate).not.toHaveBeenCalled();
+  expect(requests()).toContain('Mark 11');
+  expect(requests()).not.toContain('Mark 17');
+});
