@@ -16,6 +16,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
   let direction = 1;
   let prefetchedSide = 0;
   let disposed = false;
+  let layoutRetry;
 
   function needed(side, ahead = false) {
     if (!slots.length) return side === 0 ? initial : null;
@@ -23,9 +24,20 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     const index = slots.findIndex(slot => slot.key === active);
     const distance = side < 0 ? index : slots.length - 1 - index;
     if (distance > 2 || (distance === 2 && !ahead)) return null;
-    if (!ahead && slots.length === MAX_SLOTS && !canDrop(side < 0 ? slots.at(-1) : slots[0], side)) return null;
     const edge = side < 0 ? slots[0] : slots.at(-1);
-    return getAdjacentChapter(edge.book, edge.chapter, side);
+    const target = getAdjacentChapter(edge.book, edge.chapter, side);
+    if (target && !ahead && slots.length === MAX_SLOTS && !canDrop(side < 0 ? slots.at(-1) : slots[0], side)) {
+      // A cached chapter can be waiting on layout, with no request or
+      // scroll event left to trigger a fresh check. Never trim visible text.
+      if (!disposed && !layoutRetry && atEdge?.(side) && !document.hidden) {
+        layoutRetry = setTimeout(() => {
+          layoutRetry = null;
+          if (atEdge(side) && !document.hidden) fill();
+        }, 500);
+      }
+      return null;
+    }
+    return target;
   }
 
   async function extend(side, ahead = false) {
@@ -142,6 +154,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     },
     dispose() {
       disposed = true;
+      clearTimeout(layoutRetry);
       window.removeEventListener('online', recover);
       for (const controller of pending.values()) controller.abort();
       for (const timer of retries.values()) clearTimeout(timer);

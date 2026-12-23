@@ -116,6 +116,27 @@ it('bounds retry attempts and resumes on reconnect', async () => {
   expect(keys[0]).toBe('Luke|22');
 });
 
+it.each([[7, 6, 11, -1], [11, 12, 7, 1]])(
+  'renders cached Matthew %i neighbor %i when the opposite chapter clears after scrolling stops',
+  async (boundary, missing, opposite, side) => {
+    vi.useFakeTimers();
+    let clear = false;
+    const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => response(ref));
+    const { reader, keys } = open('Matt', 9, slot => slot.chapter !== opposite || clear, d => d === side);
+    await vi.advanceTimersByTimeAsync(1);
+    reader.prefetch(side);
+    await vi.advanceTimersByTimeAsync(1);
+    reader.focus('Matt|' + boundary);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(keys).not.toContain('Matt|' + missing);
+    clear = true;
+    // No further scroll, touch or network event to wake the reader.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(keys).toContain('Matt|' + missing);
+    expect(get.mock.calls.filter(([, ref]) => ref === 'Matt ' + missing)).toHaveLength(1);
+  },
+);
+
 it.each([13, 23])('crosses Matthew 24 → 14 → 22 despite a stalled Matthew %i request', async stalled => {
   vi.useFakeTimers();
   const requests = [];
