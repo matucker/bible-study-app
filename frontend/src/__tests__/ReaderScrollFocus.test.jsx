@@ -161,3 +161,63 @@ it('discards delayed chapters after changing translation and navigating elsewher
   await act(async () => finish());
   expect(screen.queryByText(/Luke/)).toBeNull();
 });
+
+function mockChapters(beforeLoad) {
+  vi.useFakeTimers();
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(api, 'listCodexEntries').mockResolvedValue([]);
+  vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    await beforeLoad(ref);
+    const [bibleBookShortTitle, chapter] = ref.split(' ');
+    return { verses: [{ bibleBookShortTitle, chapter, verseNr: 1, content: ref }] };
+  });
+}
+
+it('keeps a verse stationary when a prepend arrives during touch momentum', async () => {
+  let release;
+  mockChapters(ref => ref === 'Luke 20' ? new Promise(resolve => { release = resolve; }) : null);
+  const { container } = render(<ReaderPane module="NASB1995" reference="Luke 21:1" focusMode onScrollNavigate={vi.fn()} />);
+  await act(async () => {});
+  const root = container.firstElementChild;
+  const top = root.firstElementChild;
+  const verse = root.querySelector('[data-versekey="Luke-21-1"]');
+  root.scrollTop = 200;
+  verse.getBoundingClientRect = () => ({
+    top: 300 + (root.querySelector('[data-versekey="Luke-20-1"]') ? 800 : 0)
+      + (parseFloat(top.style.marginTop) || 0) - root.scrollTop,
+  });
+  fireEvent.touchStart(root);
+  fireEvent.touchEnd(root);
+  await act(async () => release());
+  expect(root.scrollTop).toBe(200);
+  expect(verse.getBoundingClientRect().top).toBe(100);
+  await act(async () => vi.advanceTimersByTimeAsync(80));
+  root.scrollTop = 175;
+  fireEvent.scroll(root);
+  await act(async () => vi.advanceTimersByTimeAsync(80));
+  expect(root.scrollTop).toBe(175);
+  expect(verse.getBoundingClientRect().top).toBe(125);
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(root.scrollTop).toBe(975);
+  expect(verse.getBoundingClientRect().top).toBe(125);
+  expect(top.style.marginTop).toBe('');
+});
+
+it('recovers at the bottom of John 1 after prefetch retries expire without an online event', async () => {
+  let attempts = 0;
+  mockChapters(ref => {
+    if (ref === 'John 2' && ++attempts <= 3) throw Error('temporary failure');
+  });
+  const { container } = render(<ReaderPane module="NASB1995" reference="John 1:1" focusMode onScrollNavigate={vi.fn()} />);
+  await act(async () => {});
+  const root = container.firstElementChild;
+  Object.defineProperties(root, { clientHeight: { value: 500 }, scrollHeight: { value: 2000 } });
+  await act(async () => vi.advanceTimersByTimeAsync(10000));
+  expect(attempts).toBe(3);
+  expect(root.querySelector('[data-versekey="John-2-1"]')).toBeNull();
+  root.scrollTop = 1499.75;
+  fireEvent.scroll(root);
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  expect(attempts).toBe(4);
+  expect(root.querySelector('[data-versekey="John-2-1"]')).toBeInTheDocument();
+});
