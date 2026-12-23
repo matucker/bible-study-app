@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { createPortal } from 'react-dom';
 import { api } from '../api/client.js';
 import { BibleReadingLayoutContext } from '../contexts/BibleReadingLayoutContext.js';
+import { createChapterWindow } from '../utils/chapterWindow.js';
 import useScriptureNotes from '../hooks/useScriptureNotes.js';
 import { getAdjacentChapter, BIBLE_BOOKS } from '../utils/bibleBooks.js';
 import { parseVerseTokens, collectStrongsKeys } from '../utils/parseInterlinear.js';
@@ -47,7 +48,7 @@ const HIGHLIGHT_SWATCH = {
   purple: 'bg-violet-400',
 };
 
-const MAX_SLOTS = 5;
+
 
 // ─── pure helpers ─────────────────────────────────────────────────────────────
 
@@ -84,7 +85,9 @@ function parseRefToChapter(ref) {
   if (!ref) return null;
   const m = ref.trim().match(/^(\S+)\s+(\d+)/);
   if (!m) return null;
-  return { book: m[1], chapter: parseInt(m[2], 10) };
+  const name = m[1].toLowerCase();
+  const book = BIBLE_BOOKS.find(b => b.name.toLowerCase() === name || b.osis.toLowerCase() === name);
+  return { book: book?.osis ?? m[1], chapter: parseInt(m[2], 10) };
 }
 
 // Strip HTML tags to get plain readable text from SWORD verse content.
@@ -145,7 +148,6 @@ export default function ReaderPane({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [focusedVerseKey, setFocusedVerseKey] = useState(null);
-  const [loadingAdjacent, setLoadingAdjacent] = useState(false);
   const [highlightMap, setHighlightMap] = useState({}); // verseKey → { id, color }
   const [updatingHighlights, setUpdatingHighlights] = useState(false);
   const highlightRequest = useRef(false);
@@ -165,9 +167,9 @@ export default function ReaderPane({
   const interlinearMode = interlinearModeProp !== undefined ? interlinearModeProp : interlinearInternal;
 
   // ── continuous-reading refs ──────────────────────────────────────────────
-  const loadedSlotKeys  = useRef(new Set());   // chapter keys currently in `verses`
-  const loadingSlotKeys = useRef(new Set());   // chapter keys being fetched right now
-  const slotMetaRef     = useRef([]);          // ordered [{ key, book, chapter }]
+  const chapters = useRef(null);
+  const geometry = useRef(null);
+  const [scrollRoot, setScrollRoot] = useState(null);
   const scrollContainerRef = useRef(null);     // this component's root div
   const actualScrollRef    = useRef(null);     // resolved scroll ancestor (differs when noScroll=true)
   const checkReflowRef = useRef(null);
@@ -178,9 +180,8 @@ export default function ReaderPane({
   const fetchedKeys        = useRef(new Set()); // keys already fetched or in-flight
   const prependScrollAnchor = useRef(null);    // { el, savedTop } — compensate scroll after prepend/trim
   const lastEmittedKey      = useRef(null);     // dedup: verseKey last emitted by scroll tracker
-  const scrollEmittedRefs  = useRef(new Set()); // Set of ref strings emitted by scroll tracker (unconsumed)
-  const programmaticActive = useRef(false);    // true while scrollIntoView is animating
-  const pendingScroll      = useRef(false);    // set true to trigger the scroll-to effect once
+  const scrollEmission = useRef(null);
+  const pendingScroll = useRef(null);
 
   useLayoutEffect(() => {
     highlightModule.current = module;
@@ -188,10 +189,10 @@ export default function ReaderPane({
 
   // ── highlight loader ─────────────────────────────────────────────────────
 
-  const loadHighlights = useCallback(async (book, chapter, mod) => {
+  const loadHighlights = useCallback(async (book, chapter, mod, slot) => {
     try {
       const highlights = await api.listHighlights({ prefix: `${book} ${chapter}:` });
-      if (highlightModule.current !== mod) return;
+      if (highlightModule.current !== mod || (slot && !chapters.current?.contains(slot))) return;
       setHighlightMap((prev) => {
         const next = { ...prev };
         // Clear stale entries for this chapter
@@ -246,81 +247,53 @@ export default function ReaderPane({
 
   // ── chapter loader ───────────────────────────────────────────────────────
 
-  const loadSlot = useCallback(async (mod, book, chapter, position) => {
-    const key = `${book}|${chapter}`;
-    if (loadedSlotKeys.current.has(key) || loadingSlotKeys.current.has(key)) return;
-    loadingSlotKeys.current.add(key);
-    if (position !== 'reset') setLoadingAdjacent(true);
-    try {
-      const res = await api.getPassage(mod, `${book} ${chapter}`);
-      const newVerses = res.verses || [];
-      if (!newVerses.length) return;
-
-      // Manage the rolling window of MAX_SLOTS chapters
-      const current = slotMetaRef.current;
-      let newSlots, trimmed = null;
-      if (position === 'prepend') {
-        newSlots = [{ key, book, chapter }, ...current];
-        if (newSlots.length > MAX_SLOTS) trimmed = newSlots.pop();
-      } else if (position === 'append') {
-        newSlots = [...current, { key, book, chapter }];
-        if (newSlots.length > MAX_SLOTS) trimmed = newSlots.shift();
-      } else {
-        newSlots = [{ key, book, chapter }];
+  const commitChapter = useCallback((slot, side, trimmed) => {
+    const { book, chapter, verses: newVerses } = slot;
+    setLoading(false);
+    setError(null);
+    if (side < 0 || (side > 0 && trimmed)) {
+      const container = actualScrollRef.current;
+      const el = verseRefs.current.get(lastEmittedKey.current) || selectionContentRef.current?.querySelector('[data-versekey]');
+      if (container && el) {
+        prependScrollAnchor.current = {
+          el,
+          savedContentTop: el.getBoundingClientRect().top + container.scrollTop - container.getBoundingClientRect().top,
+        };
       }
-      slotMetaRef.current = newSlots;
-      if (trimmed) loadedSlotKeys.current.delete(trimmed.key);
-      loadedSlotKeys.current.add(key);
-
-      // Capture a visible verse as scroll anchor before the DOM changes above the
-      // viewport (prepend inserts above; trim removes from above when appending).
-      // Use content-relative coordinates (el.top + scrollTop - containerTop) so the
-      // saved position is stable even if the user scrolls during the async API call.
-      if (position === 'prepend' || (position === 'append' && trimmed !== null)) {
-        const container = actualScrollRef.current;
-        if (container) {
-          const containerTop = container.getBoundingClientRect().top;
-          for (const [, el] of verseRefs.current) {
-            const { top } = el.getBoundingClientRect();
-            if (top >= containerTop) {
-              prependScrollAnchor.current = {
-                el,
-                savedContentTop: top + container.scrollTop - containerTop,
-              };
-              break;
-            }
-          }
-        }
-      }
-
-      const drop = (arr, slot) =>
-        arr.filter((v) => !(v.bibleBookShortTitle === slot.book && String(v.chapter) === String(slot.chapter)));
-
-      setVerses((prev) => {
-        if (position === 'prepend') return trimmed ? [...newVerses, ...drop(prev, trimmed)] : [...newVerses, ...prev];
-        if (position === 'append')  return trimmed ? [...drop(prev, trimmed), ...newVerses] : [...prev, ...newVerses];
-        return newVerses;
-      });
-
-      // Remove highlights for any trimmed chapter
-      if (trimmed) {
-        setHighlightMap((prev) => {
-          const next = { ...prev };
-          for (const k of Object.keys(next)) {
-            if (k.startsWith(`${trimmed.book}-${trimmed.chapter}-`)) delete next[k];
-          }
-          return next;
-        });
-      }
-
-      loadHighlights(book, chapter, mod);
-    } finally {
-      loadingSlotKeys.current.delete(key);
-      setLoadingAdjacent(false);
     }
-  }, [loadHighlights]);
 
-  // ── main navigation effect ───────────────────────────────────────────────
+    const drop = (arr, slot) =>
+      arr.filter((v) => !(v.bibleBookShortTitle === slot.book && String(v.chapter) === String(slot.chapter)));
+
+    setVerses((prev) => {
+      if (side < 0) return trimmed ? [...newVerses, ...drop(prev, trimmed)] : [...newVerses, ...prev];
+      if (side > 0)  return trimmed ? [...drop(prev, trimmed), ...newVerses] : [...prev, ...newVerses];
+      return newVerses;
+    });
+
+    // Remove highlights for any trimmed chapter
+    if (trimmed) {
+      setHighlightMap((prev) => {
+        const next = { ...prev };
+        for (const k of Object.keys(next)) {
+          if (k.startsWith(`${trimmed.book}-${trimmed.chapter}-`)) delete next[k];
+        }
+        return next;
+      });
+    }
+
+    if (isLoggedIn) loadHighlights(book, chapter, module, slot);
+  }, [loadHighlights, module, isLoggedIn]);
+
+  function canDrop(slot, side) {
+    const container = actualScrollRef.current;
+    const verse = side < 0 ? slot.verses[0] : slot.verses.at(-1);
+    const el = verseRefs.current.get(`${slot.book}-${slot.chapter}-${verse.verseNr}`);
+    if (!container || !el) return false;
+    const rect = el.closest('[data-chapter]')?.getBoundingClientRect();
+    const top = container.getBoundingClientRect().top;
+    return side < 0 ? rect?.top >= top + container.clientHeight : rect?.bottom <= top;
+  }
 
   // ── Codex entries — shared fetch, one request across all instances ─────
   useEffect(() => {
@@ -343,62 +316,41 @@ export default function ReaderPane({
       .catch(() => { _codexEntriesFetching = false; });
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => () => {
+    chapters.current?.dispose();
+    chapters.current = null;
+    pendingScroll.current = null;
+  }, [focusMode, module, refreshNonce, commitChapter]);
+
+  useLayoutEffect(() => {
     if (!module || !reference) return;
     let cancelled = false;
 
     if (focusMode) {
       const parsed = parseRefToChapter(reference);
       if (!parsed) return;
-      const slotKey = `${parsed.book}|${parsed.chapter}`;
-      const verseNum = reference.includes(':') ? parseInt(reference.split(':')[1], 10) : null;
+      const key = `${parsed.book}|${parsed.chapter}`;
+      const emitted = scrollEmission.current === reference;
+      scrollEmission.current = null;
+      if (!chapters.current?.focus(key)) {
+        chapters.current?.dispose();
+        prependScrollAnchor.current = null;
+        lastEmittedKey.current = null;
+        setVerses([]);
+        setHighlightMap({});
+        setError(null);
+        setLoading(true);
+        chapters.current = createChapterWindow(module, parsed, {
+          commit: commitChapter, canDrop, fail: setError,
+        });
+        chapters.current.fill();
+      } else if (emitted) return;
 
-      if (loadedSlotKeys.current.has(slotKey)) {
-        if (verseNum && !isNaN(verseNum)) {
-          if (scrollEmittedRefs.current.has(reference)) {
-            // Came from our scroll tracker — consume the entry, skip scrollIntoView
-            scrollEmittedRefs.current.delete(reference);
-          } else {
-            // Explicit navigation — scroll to the verse
-            setFocusedVerseKey(`${parsed.book}-${parsed.chapter}-${verseNum}`);
-            pendingScroll.current = true;
-          }
-        }
-        return;
-      }
-
-      // New location — full reset, then load anchor + neighbours
-      loadedSlotKeys.current.clear();
-      loadingSlotKeys.current.clear();
-      slotMetaRef.current = [];
-      lastEmittedKey.current = null;
-      scrollEmittedRefs.current.clear();
-      prependScrollAnchor.current = null; // discard any in-flight anchor from previous location
-      setVerses([]);
-      setHighlightMap({});
-      setFocusedVerseKey(null);
-      setError(null);
-      setLoading(true);
-
-      const prevAdj = getAdjacentChapter(parsed.book, parsed.chapter, -1);
-      const nextAdj = getAdjacentChapter(parsed.book, parsed.chapter,  1);
-
-      (async () => {
-        await loadSlot(module, parsed.book, parsed.chapter, 'reset');
-        if (cancelled) return;
-        if (verseNum && !isNaN(verseNum)) {
-          pendingScroll.current = true;
-          setFocusedVerseKey(`${parsed.book}-${parsed.chapter}-${verseNum}`);
-        }
-        const tasks = [];
-        if (prevAdj) tasks.push(loadSlot(module, prevAdj.book, prevAdj.chapter, 'prepend'));
-        if (nextAdj) tasks.push(loadSlot(module, nextAdj.book, nextAdj.chapter, 'append'));
-        await Promise.allSettled(tasks);
-      })()
-        .catch((e) => { if (!cancelled) setError(e.message); })
-        .finally(() => { if (!cancelled) setLoading(false); });
-
-      return () => { cancelled = true; };
+      const verse = parseInt(reference.split(':')[1], 10);
+      const target = `${parsed.book}-${parsed.chapter}-${verse || 1}`;
+      pendingScroll.current = { target, explicit: Boolean(verse) };
+      setFocusedVerseKey(verse ? target : null);
+      return;
     }
 
     // Non-focusMode: single chapter
@@ -419,75 +371,70 @@ export default function ReaderPane({
       .finally(()  => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [module, reference, focusMode, refreshNonce, loadSlot, loadHighlights]);
+  }, [module, reference, focusMode, refreshNonce, commitChapter, loadHighlights]);
 
   // ── scroll to pending verse ──────────────────────────────────────────────
 
-  useEffect(() => {
-    if (!focusMode || !focusedVerseKey || !pendingScroll.current) return;
-    const el = verseRefs.current.get(focusedVerseKey);
+  const alignPendingVerse = useCallback(() => {
+    const root = actualScrollRef.current;
+    if (!pendingScroll.current || !root?.clientHeight) return;
+    const { target, explicit } = pendingScroll.current;
+    const el = verseRefs.current.get(target);
     if (!el) return;
-    pendingScroll.current = false;
-    programmaticActive.current = true;
-    lastEmittedKey.current = focusedVerseKey;
-    scrollEmittedRefs.current.clear();
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setTimeout(() => { programmaticActive.current = false; }, 600);
-  }, [focusMode, focusedVerseKey, verses]);
+    pendingScroll.current = null;
+    lastEmittedKey.current = explicit ? target : null;
+    root.scrollTop += el.getBoundingClientRect().top - root.getBoundingClientRect().top - root.clientHeight * 0.35 + 1;
+    reflowScrollTop.current = root.scrollTop;
+  }, []);
 
-  // ── resolve actual scroll container ─────────────────────────────────────
+  useLayoutEffect(() => {
+    if (focusMode) alignPendingVerse();
+  }, [focusMode, verses, reference, alignPendingVerse]);
+
+  // Switching between shared and parallel panes changes the overflow ancestor.
+  useLayoutEffect(() => {
+    if (!focusMode) return;
+    let root = scrollContainerRef.current;
+    while (noScroll && root.parentElement && !['auto', 'scroll'].includes(getComputedStyle(root).overflowY)) {
+      root = root.parentElement;
+    }
+    actualScrollRef.current = root;
+    if (root !== scrollRoot) setScrollRoot(root);
+  });
+
+  useLayoutEffect(() => {
+    if (!focusMode || !scrollRoot) return;
+    const top = topSentinelRef.current;
+    const bottom = bottomSentinelRef.current;
+    const previous = scrollRoot.style.overflowAnchor;
+    scrollRoot.style.overflowAnchor = 'none';
+    // Give even temporary edges enough travel to pass the normal focus line.
+    function resize() {
+      geometry.current = null;
+      // Four very short chapters must still be able to clear the longer side of the viewport.
+      scrollContainerRef.current.style.setProperty('--chapter-min-height', `${scrollRoot.clientHeight * 0.17}px`);
+      top.style.height = `${scrollRoot.clientHeight * 0.35}px`;
+      bottom.style.height = `${scrollRoot.clientHeight * 0.65}px`;
+      alignPendingVerse();
+    }
+    resize();
+    const size = new ResizeObserver(resize);
+    size.observe(scrollRoot);
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) chapters.current?.fill();
+    }, { root: scrollRoot, rootMargin: '600px 0px' });
+    observer?.observe(top);
+    observer?.observe(bottom);
+    return () => {
+      scrollRoot.style.overflowAnchor = previous;
+      size.disconnect();
+      observer?.disconnect();
+    };
+  }, [focusMode, scrollRoot, alignPendingVerse]);
 
   useEffect(() => {
-    if (!focusMode) return;
-    const sentinel = topSentinelRef.current;
-    if (!sentinel) return;
-    let container = null;
-    let p = sentinel.parentElement;
-    while (p && p !== document.body) {
-      const { overflowY } = getComputedStyle(p);
-      if (overflowY === 'auto' || overflowY === 'scroll') { container = p; break; }
-      p = p.parentElement;
-    }
-    if (!container) container = scrollContainerRef.current;
-    actualScrollRef.current = container;
-    // Disable browser scroll anchoring so our useLayoutEffect compensation is the
-    // sole adjuster — browser anchoring + manual compensation = double-correction.
-    if (container) {
-      container.style.overflowAnchor = 'none';
-      return () => { container.style.overflowAnchor = ''; };
-    }
-  }, [focusMode]);
-
-  // ── IntersectionObserver: lazy-load chapters at scroll edges ────────────
-
-  useEffect(() => {
-    if (!focusMode) return;
-    const topEl = topSentinelRef.current;
-    const botEl = bottomSentinelRef.current;
-    if (!topEl || !botEl) return;
-    const root = actualScrollRef.current || undefined;
-    const io = new IntersectionObserver((entries) => {
-      for (const { target, isIntersecting } of entries) {
-        if (!isIntersecting) continue;
-        if (target === topEl) {
-          const first = slotMetaRef.current[0];
-          if (first) {
-            const adj = getAdjacentChapter(first.book, first.chapter, -1);
-            if (adj) loadSlot(module, adj.book, adj.chapter, 'prepend');
-          }
-        } else {
-          const last = slotMetaRef.current[slotMetaRef.current.length - 1];
-          if (last) {
-            const adj = getAdjacentChapter(last.book, last.chapter, 1);
-            if (adj) loadSlot(module, adj.book, adj.chapter, 'append');
-          }
-        }
-      }
-    }, { root, rootMargin: '600px 0px 600px 0px' });
-    io.observe(topEl);
-    io.observe(botEl);
-    return () => io.disconnect();
-  }, [focusMode, module, loadSlot]);
+    if (focusMode && verses.length) chapters.current?.fill();
+  }, [focusMode, verses]);
 
   // ── scroll tracker ───────────────────────────────────────────────────────
 
@@ -507,34 +454,47 @@ export default function ReaderPane({
       const emit = scrollNavigateRef.current;
       if (!emit || !verseKey || verseKey === lastEmittedKey.current) return;
       lastEmittedKey.current = verseKey;
+      const [book, chapter] = verseKey.split('-');
+      chapters.current?.focus(`${book}|${chapter}`);
       if (!secondary) {
         const ref = verseKeyToRef(verseKey);
-        scrollEmittedRefs.current.add(ref);
+        scrollEmission.current = ref;
         emit(ref);
       }
       setFocusedVerseKey(verseKey);
     }
 
     function focusLine() {
-      return container.getBoundingClientRect().top + container.clientHeight * 0.35;
+      return container.scrollTop + container.clientHeight * 0.35;
     }
 
     function focusPoints() {
-      return verseFocusPoints(scrollContainerRef.current.querySelectorAll('[data-versekey]'));
+      if (!geometry.current) {
+        const offset = container.scrollTop - container.getBoundingClientRect().top;
+        const points = verseFocusPoints(scrollContainerRef.current.querySelectorAll('[data-versekey]'));
+        for (const point of points) point.top += offset;
+        if (points.length) geometry.current = points;
+        return points;
+      }
+      return geometry.current;
     }
 
     function evaluate() {
-      if (!scrollNavigateRef.current || programmaticActive.current || container.scrollTop === reflowScrollTop.current ||
+      if (container.scrollTop < 600 || container.scrollHeight - container.clientHeight - container.scrollTop < 600) {
+        chapters.current?.fill();
+      }
+      if (!scrollNavigateRef.current || container.scrollTop === reflowScrollTop.current ||
           container.scrollTop === wheelScrollTop) return;
       reflowScrollTop.current = null;
       wheelScrollTop = null;
-      pendingScroll.current = false;
+      pendingScroll.current = null;
       const points = focusPoints();
       focusVerse(points[verseFocusIndex(points, focusLine())]?.key);
     }
 
     function onWheel(event) {
       if (!scrollNavigateRef.current || !event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      retryFailed();
       const { deltaMode, deltaX, deltaY } = event;
       if (Math.abs(deltaY) <= Math.abs(deltaX)) return;
 
@@ -557,8 +517,7 @@ export default function ReaderPane({
       if (Math.abs(projected - current) < (deltaMode === 0 ? 2 : 1)) return;
 
       event.preventDefault();
-      pendingScroll.current = false;
-      programmaticActive.current = false;
+      pendingScroll.current = null;
       const nextAfter = points[current + step + 1];
       const inset = nextAfter ? Math.min(1, (nextAfter.top - adjacent.top) / 2) : 1;
       container.scrollTop += adjacent.top + inset - line;
@@ -574,20 +533,26 @@ export default function ReaderPane({
       endTimer = setTimeout(evaluate, 100);
     }
 
+    function retryFailed() {
+      chapters.current?.retryFailed();
+    }
+    container.addEventListener('touchstart', retryFailed, { passive: true });
     container.addEventListener('scroll', onScroll, { passive: true });
     container.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       clearTimeout(endTimer);
+      container.removeEventListener('touchstart', retryFailed);
       container.removeEventListener('scroll', onScroll);
       container.removeEventListener('wheel', onWheel);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [focusMode, secondary]);
+  }, [focusMode, secondary, scrollRoot]);
 
   // ── scroll position compensation after prepend / trim ───────────────────
   // Runs synchronously after commit so the correction is invisible to the user.
 
   useLayoutEffect(() => {
+    geometry.current = null;
     const anchor = prependScrollAnchor.current;
     if (!anchor) return;
     prependScrollAnchor.current = null;
@@ -596,7 +561,10 @@ export default function ReaderPane({
     const containerTop = container.getBoundingClientRect().top;
     const newContentTop = anchor.el.getBoundingClientRect().top + container.scrollTop - containerTop;
     const delta = newContentTop - anchor.savedContentTop;
-    if (Math.abs(delta) > 0) container.scrollTop += delta;
+    if (anchor.el.isConnected && Math.abs(delta) >= 0.5) {
+      container.scrollTop += delta;
+      reflowScrollTop.current = container.scrollTop;
+    }
   }, [verses]);
 
   // ── interlinear: fetch Strong's transcriptions ───────────────────────────
@@ -648,13 +616,14 @@ export default function ReaderPane({
 
       const key = lastEmittedKey.current;
       const verse = verseRefs.current.get(key);
-      if (!verse || programmaticActive.current || pendingScroll.current) {
+      if (!verse || pendingScroll.current) {
         anchor = null;
         return;
       }
 
       const containerTop = container.getBoundingClientRect().top;
       let offset = verse.getBoundingClientRect().top - containerTop;
+      if (reflowed) geometry.current = null;
       if (reflowed && anchor?.key === key && Math.abs(offset - anchor.offset) >= 1) {
         const before = container.scrollTop;
         container.scrollTop += offset - anchor.offset;
@@ -669,7 +638,10 @@ export default function ReaderPane({
 
     checkReflowRef.current = checkReflow;
     checkReflow();
-    const observer = new ResizeObserver(checkReflow);
+    const observer = new ResizeObserver(() => {
+      geometry.current = null;
+      checkReflow();
+    });
     observer.observe(content);
     observer.observe(container);
     container.addEventListener('scroll', checkReflow, { passive: true });
@@ -679,7 +651,7 @@ export default function ReaderPane({
       checkReflowRef.current = null;
       reflowScrollTop.current = null;
     };
-  }, [focusMode, hasVerses, module]);
+  }, [focusMode, hasVerses, module, scrollRoot]);
 
   useLayoutEffect(() => {
     checkReflowRef.current?.();
@@ -980,7 +952,9 @@ export default function ReaderPane({
           {segments.map((seg, segIdx) => {
             const bookInfo = BOOK_BY_OSIS[seg.bookOsis];
             return (
-            <div key={seg.key}>
+            <div key={seg.key} data-chapter={seg.chapter}
+              style={focusMode && seg.showHeader && (segments[segIdx + 1]?.showHeader ?? true)
+                ? { minHeight: 'var(--chapter-min-height)' } : undefined}>
               {seg.showBookTitle && (
                 <div className={['mb-2 text-center', segIdx === 0 ? 'mt-2' : 'mt-12'].join(' ')}>
                   <p className="mb-1 font-sans text-label uppercase tracking-widest text-pageMuted">
