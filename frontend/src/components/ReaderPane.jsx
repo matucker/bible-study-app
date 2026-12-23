@@ -294,6 +294,14 @@ export default function ReaderPane({
     if (isLoggedIn) loadHighlights(book, chapter, module, slot);
   }, [loadHighlights, module, isLoggedIn]);
 
+  function atEdge(side) {
+    const root = actualScrollRef.current;
+    if (!root?.clientHeight) return false;
+    return side < 0
+      ? root.scrollTop <= leadingSpace.current + 1
+      : root.scrollHeight - root.clientHeight - root.scrollTop <= 1;
+  }
+
   function canDrop(slot, side) {
     const container = actualScrollRef.current;
     const verse = side < 0 ? slot.verses[0] : slot.verses.at(-1);
@@ -353,7 +361,7 @@ export default function ReaderPane({
         setError(null);
         setLoading(true);
         chapters.current = createChapterWindow(module, parsed, {
-          commit: commitChapter, canDrop, fail: setError,
+          commit: commitChapter, canDrop, atEdge, fail: setError,
         });
         chapters.current.fill();
       } else if (emitted) return;
@@ -570,8 +578,7 @@ export default function ReaderPane({
 
 
     function settle() {
-      const remaining = container.scrollHeight - container.clientHeight - container.scrollTop;
-      if (!touching && container.clientHeight && (remaining <= 1 || container.scrollTop <= leadingSpace.current + 1)) {
+      if (!touching && (atEdge(-1) || atEdge(1))) {
         // A fling may reach the edge after background retries have run out.
         geometry.current = null;
         chapters.current?.retryFailed();
