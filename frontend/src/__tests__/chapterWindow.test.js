@@ -15,10 +15,10 @@ function response(ref) {
   return { verses: [{ bibleBookShortTitle, chapter }] };
 }
 
-function open(book, chapter, canDrop = () => true) {
+function open(book, chapter, canDrop = () => true, atEdge) {
   const keys = [];
   const reader = createChapterWindow('NASB1995', { book, chapter }, {
-    canDrop,
+    canDrop, atEdge,
     fail: vi.fn(),
     commit(slot, side, dropped) {
       expect(slot.verses).toEqual(response(slot.key.replace('|', ' ')).verses);
@@ -114,6 +114,73 @@ it('bounds retry attempts and resumes on reconnect', async () => {
   window.dispatchEvent(new Event('online'));
   await vi.advanceTimersByTimeAsync(1);
   expect(keys[0]).toBe('Luke|22');
+});
+
+it.each([13, 23])('crosses Matthew 24 → 14 → 22 despite a stalled Matthew %i request', async stalled => {
+  vi.useFakeTimers();
+  const requests = [];
+  let late, signal;
+  vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref, abort) => {
+    requests.push(ref);
+    // Matthew 23 succeeds on the opening pass. Stall only its return trip.
+    if (ref === 'Matt ' + stalled && !late && (stalled === 13 || requests.includes('Matt 13'))) {
+      signal = abort;
+      await new Promise(resolve => { late = resolve; }); // transport ignores cancellation
+    }
+    return response(ref);
+  });
+  const { reader, keys } = open('Matt', 24);
+  async function visit(chapter, direction) {
+    await vi.advanceTimersByTimeAsync(50);
+    expect(reader.focus('Matt|' + chapter)).toBe(true);
+    reader.prefetch(direction);
+  }
+  for (let ch = 24; ch >= 14; ch--) await visit(ch, -1);
+  await vi.advanceTimersByTimeAsync(3200);
+  expect(keys).toContain('Matt|13');
+  for (let ch = 15; ch <= 22; ch++) await visit(ch, 1);
+  await vi.advanceTimersByTimeAsync(3200);
+  expect(keys).toContain('Matt|23');
+  expect(signal.aborted).toBe(true);
+  late();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(keys).toEqual(['Matt|20', 'Matt|21', 'Matt|22', 'Matt|23', 'Matt|24']);
+  expect(reader.focus('Matt|23')).toBe(true);
+});
+
+it.each([[14, 13], [22, 23]])('resumes from Matthew %i after Matthew %i exhausts its retries', async (start, blocked) => {
+  vi.useFakeTimers();
+  let attempts = 0;
+  vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    if (ref === 'Matt ' + blocked && ++attempts <= 3) throw Error('temporary failure');
+    return response(ref);
+  });
+  const { keys } = open('Matt', start, undefined, side => side === blocked - start);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(attempts).toBe(3);
+  expect(keys).not.toContain('Matt|' + blocked);
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(attempts).toBe(4);
+  expect(keys).toContain('Matt|' + blocked);
+});
+
+it('stops the Matthew 13 cooldown when the reader moves away from the edge', async () => {
+  vi.useFakeTimers();
+  let blocked = true;
+  let attempts = 0;
+  vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    if (ref === 'Matt 13' && ++attempts <= 3) throw Error('offline');
+    return response(ref);
+  });
+  const { reader, keys } = open('Matt', 14, undefined, side => blocked && side < 0);
+  await vi.advanceTimersByTimeAsync(3000);
+  blocked = false;
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(attempts).toBe(3);
+  blocked = true;
+  reader.retryFailed();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(keys).toContain('Matt|13');
 });
 
 it('keeps prefetching toward Matthew 25 when a swipe overlaps a pending chapter', async () => {

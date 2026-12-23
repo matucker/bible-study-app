@@ -6,7 +6,7 @@ const keyOf = ({ book, chapter }) => `${book}|${chapter}`;
 
 // Each navigation owns its requests, timers and recently evicted Scripture.
 // Only extend a contiguous edge, even when the two directions finish out of order.
-export function createChapterWindow(module, initial, { commit, canDrop, fail }) {
+export function createChapterWindow(module, initial, { commit, canDrop, atEdge, fail }) {
   const slots = [];
   const pending = new Map();
   const retries = new Map();
@@ -35,12 +35,23 @@ export function createChapterWindow(module, initial, { commit, canDrop, fail }) 
     if (pending.has(key) || retries.has(key) || (ahead && recent.has(key))) return;
     const controller = new AbortController();
     pending.set(key, controller);
-    const timeout = setTimeout(() => controller.abort(), 15000);
+    // A stalled prefetch owns the same key a swipe needs. Give the first
+    // neighbor request a short deadline, then allow slower transfers.
+    const deadline = side && !failures.has(key) ? 2500 : 15000;
+    const timeout = setTimeout(() => controller.abort(), deadline);
     let verses;
     try {
       verses = recent.get(key);
       if (!verses) {
-        const result = await api.getPassage(module, `${target.book} ${target.chapter}`, controller.signal);
+        // Release the pending key even if the transport ignores abort.
+        const { signal } = controller;
+        const cancelled = new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('Chapter request timed out')), { once: true });
+        });
+        const result = await Promise.race([
+          api.getPassage(module, `${target.book} ${target.chapter}`, signal),
+          cancelled,
+        ]);
         // SWORD can include the next book in a single-chapter book response.
         verses = result.verses?.filter(v => v.bibleBookShortTitle === target.book && Number(v.chapter) === target.chapter);
       }
@@ -51,10 +62,15 @@ export function createChapterWindow(module, initial, { commit, canDrop, fail }) 
       if (!side) fail(error.message);
       const attempts = failures.get(key) || 0;
       failures.set(key, attempts + 1);
-      const timer = attempts < 2 ? setTimeout(() => {
+      // Once a reader reaches the last available chapter, no further
+      // scroll event is guaranteed. Recheck that edge after a cooldown.
+      const shouldRetry = () => attempts < 2 || (side && atEdge?.(side) && !document.hidden);
+      const delay = [500, 2000, 10000][attempts] ?? 30000;
+      const timer = shouldRetry() ? setTimeout(() => {
+        if (!shouldRetry()) return retries.set(key, null);
         retries.delete(key);
         fill();
-      }, 500 * 4 ** attempts) : null;
+      }, delay) : null;
       retries.set(key, timer);
       return;
     } finally {
@@ -111,7 +127,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, fail }) 
     },
     contains: slot => slots.includes(slot),
     retryFailed() {
-      if ([...retries.values()].includes(null)) recover();
+      if ([...retries.keys()].some(key => failures.get(key) >= 3)) recover();
     },
     focus(key) {
       const index = slots.findIndex(slot => slot.key === key);
