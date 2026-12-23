@@ -1,0 +1,117 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { api } from '../api/client.js';
+import { createChapterWindow } from '../utils/chapterWindow.js';
+
+const windows = [];
+afterEach(() => {
+  windows.forEach(reader => reader.dispose());
+  windows.length = 0;
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+function response(ref) {
+  const [bibleBookShortTitle, chapter] = ref.split(' ');
+  return { verses: [{ bibleBookShortTitle, chapter }] };
+}
+
+function open(book, chapter, canDrop = () => true) {
+  const keys = [];
+  const reader = createChapterWindow('NASB1995', { book, chapter }, {
+    canDrop,
+    fail: vi.fn(),
+    commit(slot, side, dropped) {
+      expect(slot.verses).toEqual(response(slot.key.replace('|', ' ')).verses);
+      if (dropped) expect(side < 0 ? keys.pop() : keys.shift()).toBe(dropped.key);
+      if (side < 0) keys.unshift(slot.key);
+      else keys.push(slot.key);
+      expect(keys.length).toBeLessThanOrEqual(5);
+      queueMicrotask(reader.fill);
+    },
+  });
+  windows.push(reader);
+  reader.fill();
+  return { reader, keys };
+}
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+it.each([
+  ['Luke', 24, 'Luke|22 Luke|23 Luke|24 John|1 John|2'],
+  ['Gen', 1, 'Gen|1 Gen|2 Gen|3'],
+  ['Rev', 22, 'Rev|20 Rev|21 Rev|22'],
+  ['Ps', 117, 'Ps|115 Ps|116 Ps|117 Ps|118 Ps|119'],
+  ['Jude', 1, '2John|1 3John|1 Jude|1 Rev|1 Rev|2'],
+  ['Matt', 1, 'Mal|3 Mal|4 Matt|1 Matt|2 Matt|3'],
+])('fills both sides of %s %i without an observer', async (book, chapter, expected) => {
+  vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    const result = response(ref);
+    if (ref === 'Jude 1') result.verses.push(...response('Rev 1').verses);
+    return result;
+  });
+  const { keys } = open(book, chapter);
+  await settle();
+  expect(keys).toEqual(expected.split(' '));
+});
+
+it('rolls twenty chapters each way, defers visible trims and reuses evictions on reversals', async () => {
+  const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => response(ref));
+  let safe = false;
+  const { keys, reader } = open('Ps', 100, () => safe);
+  await settle();
+  reader.focus('Ps|101');
+  expect(get).toHaveBeenCalledTimes(5);
+  safe = true;
+  reader.fill();
+  await settle();
+  for (let i = 0; i < 10; i++) {
+    reader.focus('Ps|100');
+    reader.focus('Ps|101');
+  }
+  expect(get).toHaveBeenCalledTimes(6);
+  for (const step of [1, -1]) {
+    for (let i = step > 0 ? 101 : 119; i >= 100 && i <= 120; i += step) {
+      expect(reader.focus('Ps|' + i)).toBe(true);
+      await settle();
+      expect(keys).toEqual([-2, -1, 0, 1, 2].map(n => 'Ps|' + (i + n)));
+    }
+  }
+});
+
+it('coalesces repeated triggers, accepts reversed replies and ignores disposed requests', async () => {
+  const pending = {};
+  const get = vi.spyOn(api, 'getPassage').mockImplementation((_, ref) =>
+    new Promise(resolve => { pending[ref] = () => resolve(response(ref)); }));
+  const { keys, reader } = open('Luke', 24);
+  pending['Luke 24']();
+  await settle();
+  reader.fill();
+  reader.fill();
+  expect(get).toHaveBeenCalledTimes(3);
+  pending['John 1']();
+  await settle();
+  pending['Luke 23']();
+  await settle();
+  expect(keys).toEqual(['Luke|23', 'Luke|24', 'John|1']);
+  reader.dispose();
+  expect(get.mock.calls.at(-1)[2].aborted).toBe(true);
+  pending['John 2']();
+  await settle();
+  expect(keys).toHaveLength(3);
+});
+
+it('bounds retry attempts and resumes on reconnect', async () => {
+  vi.useFakeTimers();
+  let offline = true;
+  const get = vi.spyOn(api, 'getPassage').mockImplementation(async (_, ref) => {
+    if (ref === 'Luke 23' && offline) throw Error('offline');
+    return response(ref);
+  });
+  const { keys } = open('Luke', 24);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(get.mock.calls.filter(([, ref]) => ref === 'Luke 23')).toHaveLength(3);
+  offline = false;
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(keys[0]).toBe('Luke|22');
+});
