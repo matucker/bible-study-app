@@ -1,12 +1,16 @@
 import { readChapter } from './readChapter.js';
 import { getAdjacentChapter } from './bibleBooks.js';
 
-const MAX_SLOTS = 5;
+const TARGET = 5;
+// Allow a full two-chapter refill behind a blocked trim. Reserve the
+// last two slots for actual crossings, even if layout never recovers.
+const OVERFLOW = TARGET + 2;
+const LIMIT = OVERFLOW + 2;
 const keyOf = ({ book, chapter }) => `${book}|${chapter}`;
 
 // Each navigation owns its requests, timers and recently evicted Scripture.
 // Only extend a contiguous edge, even when the two directions finish out of order.
-export function createChapterWindow(module, initial, { commit, canDrop, atEdge, fail }) {
+export function createChapterWindow(module, initial, { commit, canDrop, atEdge, fail, onLimit }) {
   const slots = [];
   const pending = new Map();
   const retries = new Map();
@@ -16,7 +20,38 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
   let direction = 1;
   let prefetchedSide = 0;
   let disposed = false;
-  let layoutRetry;
+
+  function remember(slot) {
+    recent.set(slot.key, slot.verses);
+    if (recent.size > TARGET) recent.delete(recent.keys().next().value);
+  }
+
+  // Admission never asks permission to evict. Batch any safe removals
+  // into the same render and revisit the rest on layout or input.
+  function publish(added) {
+    const removed = [];
+    const first = slots[0];
+    if (slots.length > TARGET) {
+      const index = slots.findIndex(slot => slot.key === active);
+      for (let i = slots.length - 1; i > index + 2 && slots.length > TARGET; i--) {
+        if (!canDrop(slots[i], -1)) break;
+        removed.push(slots.pop());
+      }
+      for (let i = index; i > 2 && slots.length > TARGET; i--) {
+        if (!canDrop(slots[0], 1)) break;
+        removed.push(slots.shift());
+      }
+    }
+    for (const slot of removed) remember(slot);
+    if (added || removed.length) commit(slots, added, removed, slots[0] !== first || first === added);
+    if (slots.length === LIMIT) {
+      const edge = slots.find(slot => slot.key === active);
+      const side = edge === slots[0] ? -1 : edge === slots.at(-1) ? 1 : 0;
+      onLimit?.(side && getAdjacentChapter(edge.book, edge.chapter, side) ? side : 0);
+    } else if (removed.length) {
+      onLimit?.(0);
+    }
+  }
 
   function needed(side, ahead = false) {
     if (!slots.length) return side === 0 ? initial : null;
@@ -24,20 +59,9 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     const index = slots.findIndex(slot => slot.key === active);
     const distance = side < 0 ? index : slots.length - 1 - index;
     if (distance > 2 || (distance === 2 && !ahead)) return null;
+    if (slots.length >= LIMIT || (slots.length >= OVERFLOW && (ahead || distance > 0))) return null;
     const edge = side < 0 ? slots[0] : slots.at(-1);
-    const target = getAdjacentChapter(edge.book, edge.chapter, side);
-    if (target && !ahead && slots.length === MAX_SLOTS && !canDrop(side < 0 ? slots.at(-1) : slots[0], side)) {
-      // A cached chapter can be waiting on layout, with no request or
-      // scroll event left to trigger a fresh check. Never trim visible text.
-      if (!disposed && !layoutRetry && atEdge?.(side) && !document.hidden) {
-        layoutRetry = setTimeout(() => {
-          layoutRetry = null;
-          if (atEdge(side) && !document.hidden) fill();
-        }, 500);
-      }
-      return null;
-    }
-    return target;
+    return getAdjacentChapter(edge.book, edge.chapter, side);
   }
 
   async function extend(side, ahead = false) {
@@ -92,27 +116,22 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     recent.delete(key);
     const wanted = needed(side);
     const slot = { ...target, key, verses };
-    let dropped;
     if (wanted && keyOf(wanted) === key) {
       if (side < 0) slots.unshift(slot);
       else slots.push(slot);
-      if (slots.length > MAX_SLOTS) dropped = side < 0 ? slots.pop() : slots.shift();
-      commit(slot, side, dropped);
+      publish(slot);
       // A swipe can request lookahead while this same edge is in flight.
       // Once it lands, warm the next chapter without growing the window.
       if (side && prefetchedSide === side) extend(side, true);
     } else {
-      dropped = slot;
-    }
-    if (dropped) {
-      recent.set(dropped.key, dropped.verses);
-      if (recent.size > MAX_SLOTS) recent.delete(recent.keys().next().value);
+      remember(slot);
     }
   }
 
   function fill() {
     if (disposed) return;
     if (!slots.length) return extend(0);
+    if (slots.length > TARGET) publish();
     extend(direction);
     extend(-direction);
   }
@@ -151,7 +170,6 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     },
     dispose() {
       disposed = true;
-      clearTimeout(layoutRetry);
       window.removeEventListener('online', recover);
       for (const controller of pending.values()) controller.abort();
       for (const timer of retries.values()) clearTimeout(timer);

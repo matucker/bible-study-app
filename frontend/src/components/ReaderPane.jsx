@@ -149,6 +149,7 @@ export default function ReaderPane({
   const readingLayout = useContext(BibleReadingLayoutContext);
   const verseByVerse = readingLayout === 'verse-by-verse';
   const [verses, setVerses] = useState([]);
+  const [limitSide, setLimitSide] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [focusedVerseKey, setFocusedVerseKey] = useState(null);
@@ -175,7 +176,7 @@ export default function ReaderPane({
   const geometry = useRef(null);
   const touchScrolling = useRef(false);
   // A fixed origin leaves room for earlier chapters without moving the
-  // scrollport. Only the five rendered chapters participate in layout.
+  // scrollport. Only rendered chapters participate in layout.
   const leadingSpace = useRef(0);
   const [scrollRoot, setScrollRoot] = useState(null);
   const scrollContainerRef = useRef(null);     // this component's root div
@@ -186,7 +187,7 @@ export default function ReaderPane({
   const bottomSentinelRef  = useRef(null);
   const verseRefs          = useRef(new Map()); // verseKey → span DOM element
   const fetchedKeys        = useRef(new Set()); // keys already fetched or in-flight
-  const prependScrollAnchor = useRef(null);    // { el, savedTop } — compensate scroll after prepend/trim
+  const prependScrollAnchor = useRef(null);    // { key, savedContentTop } — compensate scroll after prepend/trim
   const lastEmittedKey      = useRef(null);     // dedup: verseKey last emitted by scroll tracker
   const scrollEmission = useRef(null);
   const pendingSync = useRef(null);
@@ -256,42 +257,33 @@ export default function ReaderPane({
 
   // ── chapter loader ───────────────────────────────────────────────────────
 
-  const commitChapter = useCallback((slot, side, trimmed) => {
-    const { book, chapter, verses: newVerses } = slot;
+  const commitChapter = useCallback((slots, added, removed, leadingChanged) => {
     setLoading(false);
     setError(null);
-    if (side < 0 || (side > 0 && trimmed)) {
+    if (leadingChanged && !prependScrollAnchor.current) {
       const container = actualScrollRef.current;
-      const el = verseRefs.current.get(lastEmittedKey.current) || selectionContentRef.current?.querySelector('[data-versekey]');
+      const retained = slots.find(slot => slot !== added);
+      const fallback = retained && `${retained.book}-${retained.chapter}-${retained.verses[0].verseNr}`;
+      const el = verseRefs.current.get(lastEmittedKey.current) || verseRefs.current.get(fallback);
       if (container && el) {
         prependScrollAnchor.current = {
-          el,
+          key: el.dataset.versekey,
           savedContentTop: el.getBoundingClientRect().top + container.scrollTop - container.getBoundingClientRect().top,
         };
       }
     }
 
-    const drop = (arr, slot) =>
-      arr.filter((v) => !(v.bibleBookShortTitle === slot.book && String(v.chapter) === String(slot.chapter)));
-
-    setVerses((prev) => {
-      if (side < 0) return trimmed ? [...newVerses, ...drop(prev, trimmed)] : [...newVerses, ...prev];
-      if (side > 0)  return trimmed ? [...drop(prev, trimmed), ...newVerses] : [...prev, ...newVerses];
-      return newVerses;
-    });
-
-    // Remove highlights for any trimmed chapter
-    if (trimmed) {
-      setHighlightMap((prev) => {
+    setVerses(slots.flatMap(slot => slot.verses));
+    if (removed.length) {
+      setHighlightMap(prev => {
         const next = { ...prev };
         for (const k of Object.keys(next)) {
-          if (k.startsWith(`${trimmed.book}-${trimmed.chapter}-`)) delete next[k];
+          if (removed.some(slot => k.startsWith(`${slot.book}-${slot.chapter}-`))) delete next[k];
         }
         return next;
       });
     }
-
-    if (isLoggedIn) loadHighlights(book, chapter, module, slot);
+    if (added && isLoggedIn) loadHighlights(added.book, added.chapter, module, added);
   }, [loadHighlights, module, isLoggedIn]);
 
   function atEdge(side) {
@@ -304,12 +296,19 @@ export default function ReaderPane({
 
   function canDrop(slot, side) {
     const container = actualScrollRef.current;
-    const verse = side < 0 ? slot.verses[0] : slot.verses.at(-1);
-    const el = verseRefs.current.get(`${slot.book}-${slot.chapter}-${verse.verseNr}`);
-    if (!container || !el) return false;
-    const rect = el.closest('[data-chapter]')?.getBoundingClientRect();
+    if (!container?.clientHeight) return false;
+    // A heading can split a chapter into several consecutive segments.
+    const parts = selectionContentRef.current?.querySelectorAll(`[data-slot="${slot.key}"]`);
+    if (!parts?.length) return false;
+    const selection = window.getSelection();
+    for (const part of parts) {
+      if (part.contains(document.activeElement)) return false;
+      if (selection && !selection.isCollapsed && selection.containsNode(part, true)) return false;
+    }
+    const rect = parts[side < 0 ? 0 : parts.length - 1].getBoundingClientRect();
+    if (!rect.height) return false;
     const top = container.getBoundingClientRect().top;
-    return side < 0 ? rect?.top >= top + container.clientHeight : rect?.bottom <= top;
+    return side < 0 ? rect.top >= top + container.clientHeight : rect.bottom <= top;
   }
 
   // ── Codex entries — shared fetch, one request across all instances ─────
@@ -360,8 +359,9 @@ export default function ReaderPane({
         setHighlightMap({});
         setError(null);
         setLoading(true);
+        setLimitSide(0);
         chapters.current = createChapterWindow(module, parsed, {
-          commit: commitChapter, canDrop, atEdge, fail: setError,
+          commit: commitChapter, canDrop, atEdge, fail: setError, onLimit: setLimitSide,
         });
         chapters.current.fill();
       } else if (emitted) return;
@@ -450,10 +450,14 @@ export default function ReaderPane({
       top.style.height = `${scrollRoot.clientHeight * 0.35}px`;
       bottom.style.height = `${scrollRoot.clientHeight * 0.65}px`;
       alignPendingVerse();
+      chapters.current?.fill();
     }
     resize();
     const size = new ResizeObserver(resize);
     size.observe(scrollRoot);
+    const resume = () => chapters.current?.fill();
+    document.addEventListener('visibilitychange', resume);
+    scrollRoot.addEventListener('focusout', resume);
     const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) chapters.current?.fill();
     }, { root: scrollRoot, rootMargin: '600px 0px' });
@@ -461,6 +465,8 @@ export default function ReaderPane({
     observer?.observe(bottom);
     return () => {
       scrollRoot.style.overflowAnchor = previous;
+      document.removeEventListener('visibilitychange', resume);
+      scrollRoot.removeEventListener('focusout', resume);
       size.disconnect();
       observer?.disconnect();
     };
@@ -589,6 +595,7 @@ export default function ReaderPane({
         pendingSync.current = null;
       }
       if (touching) return;
+      if (moved) chapters.current?.fill();
       moved = false;
       touchScrolling.current = false;
     }
@@ -643,9 +650,15 @@ export default function ReaderPane({
     const container = actualScrollRef.current;
     if (!container) return;
     const containerTop = container.getBoundingClientRect().top;
-    const newContentTop = anchor.el.getBoundingClientRect().top + container.scrollTop - containerTop;
+    const el = verseRefs.current.get(anchor.key);
+    if (!el) return;
+    const newContentTop = el.getBoundingClientRect().top + container.scrollTop - containerTop;
     const delta = newContentTop - anchor.savedContentTop;
-    if (anchor.el.isConnected && Math.abs(delta) >= 0.5) {
+    compensateHeight(container, delta);
+  }, [verses]);
+
+  function compensateHeight(container, delta) {
+    if (Math.abs(delta) >= 0.5) {
       const top = topSentinelRef.current;
       // Exchange measured space for text in this commit, including during
       // momentum. The same verse stays at the same document coordinate.
@@ -654,7 +667,7 @@ export default function ReaderPane({
       top.style.marginTop = `${leadingSpace.current}px`;
       if (available < 0) container.scrollTop -= available;
     }
-  }, [verses]);
+  }
 
   // ── interlinear: fetch Strong's transcriptions ───────────────────────────
 
@@ -692,7 +705,7 @@ export default function ReaderPane({
     let previous;
     let anchor;
 
-    function checkReflow() {
+    function checkReflow(resized = false) {
       const width = content.clientWidth;
       if (!width) return; // Keep the anchor when the workspace is hidden behind Settings.
 
@@ -720,8 +733,15 @@ export default function ReaderPane({
         offset = verse.getBoundingClientRect().top - containerTop;
       }
 
+      // Late inline note buttons can wrap earlier lines at unchanged width.
+      // Compare document positions so a simultaneous swipe is preserved.
+      if (resized && !reflowed && anchor?.key === key) {
+        compensateHeight(container, offset + container.scrollTop - anchor.contentTop);
+        offset = verse.getBoundingClientRect().top - containerTop;
+      }
+
       anchor = offset < container.clientHeight && verse.getBoundingClientRect().bottom > containerTop
-        ? { key, offset }
+        ? { key, offset, contentTop: offset + container.scrollTop }
         : null;
     }
 
@@ -729,14 +749,16 @@ export default function ReaderPane({
     checkReflow();
     const observer = new ResizeObserver(() => {
       geometry.current = null;
-      checkReflow();
+      checkReflow(true);
+      chapters.current?.fill();
     });
     observer.observe(content);
     observer.observe(container);
-    container.addEventListener('scroll', checkReflow, { passive: true });
+    const trackOffset = () => checkReflow();
+    container.addEventListener('scroll', trackOffset, { passive: true });
     return () => {
       observer.disconnect();
-      container.removeEventListener('scroll', checkReflow);
+      container.removeEventListener('scroll', trackOffset);
       checkReflowRef.current = null;
       reflowScrollTop.current = null;
     };
@@ -873,6 +895,7 @@ export default function ReaderPane({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (mouseSelecting || contextMenu || noteEditor) return;
+        chapters.current?.fill();
         setPhraseSelection(resolveScriptureSelection(selectionContentRef.current, window.getSelection()));
       });
     }
@@ -980,6 +1003,21 @@ export default function ReaderPane({
     if (adj) onNavigate?.(`${adj.book} ${adj.chapter}`);
   }
 
+  function edgeNotice(side) {
+    if (limitSide === side) {
+      return (
+        <p role="status" className="text-center text-pageMuted">
+          Clear any selection or move focus back to the reader to continue. You can also navigate directly by reference.
+        </p>
+      );
+    }
+    const edge = side < 0 ? firstVerse : verses.at(-1);
+    if (!edge || focusedVerseKey !== `${edge.bibleBookShortTitle}-${edge.chapter}-${edge.verseNr}`) return null;
+    const next = getAdjacentChapter(edge.bibleBookShortTitle, Number(edge.chapter), side);
+    if (!next) return null;
+    return <p role="status" className="text-pageMuted">Waiting for {next.book} {next.chapter}…</p>;
+  }
+
   // ── render ───────────────────────────────────────────────────────────────
 
   return (
@@ -1024,7 +1062,7 @@ export default function ReaderPane({
         </header>
       )}
 
-      {focusMode && <div ref={topSentinelRef} className="pointer-events-none h-1" />}
+      {focusMode && <div ref={topSentinelRef} className="pointer-events-none flex h-1 items-end">{edgeNotice(-1)}</div>}
 
       {loading && verses.length === 0 && <p className="text-pageMuted">Loading…</p>}
       {error && <p className="text-red-600">{error}</p>}
@@ -1041,7 +1079,7 @@ export default function ReaderPane({
           {segments.map((seg, segIdx) => {
             const bookInfo = BOOK_BY_OSIS[seg.bookOsis];
             return (
-            <div key={seg.key} data-chapter={seg.chapter}
+            <div key={seg.key} data-chapter={seg.chapter} data-slot={`${seg.bookOsis}|${seg.chapter}`}
               style={focusMode && seg.showHeader && (segments[segIdx + 1]?.showHeader ?? true)
                 ? { minHeight: 'var(--chapter-min-height)' } : undefined}>
               {seg.showBookTitle && (
@@ -1146,7 +1184,7 @@ export default function ReaderPane({
         </div>
       )}
 
-      {focusMode && <div ref={bottomSentinelRef} className="pointer-events-none h-1" />}
+      {focusMode && <div ref={bottomSentinelRef} className="pointer-events-none h-1">{edgeNotice(1)}</div>}
 
       {!loading && !error && verses.length === 0 && reference && (
         <p className="text-pageMuted">No text for {reference} in {module}.</p>
