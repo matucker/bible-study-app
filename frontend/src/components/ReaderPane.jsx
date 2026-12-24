@@ -1,6 +1,6 @@
 import { trace } from '../utils/readerDiagnostics.js';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { api } from '../api/client.js';
 import { BibleReadingLayoutContext } from '../contexts/BibleReadingLayoutContext.js';
 import { hasVerseContent } from '../utils/readChapter.js';
@@ -440,21 +440,17 @@ export default function ReaderPane({
   useLayoutEffect(() => {
     if (!focusMode || !pendingScroll.current || !chapters.current?.ready) return;
     const { target, explicit } = pendingScroll.current;
-    // Resolve only a confirmed empty record. An absent element can also
-    // mean the requested chapter hasn't arrived yet.
+    // Wait for this chapter, then handle both empty and absent verse records.
     if (!verseRefs.current.has(target)) {
-      const empty = records.find(v => keyOfVerse(v) === target && !hasVerseContent(v));
-      if (empty) {
-        const same = verses.filter(v => v.bibleBookShortTitle === empty.bibleBookShortTitle &&
-          Number(v.chapter) === Number(empty.chapter));
-        const neighbor = same.find(v => Number(v.verseNr) > Number(empty.verseNr)) ?? same.at(-1);
-        if (neighbor) {
-          const nearby = keyOfVerse(neighbor);
-          pendingScroll.current = { target: nearby, explicit };
-          if (explicit) {
-            setOmission({ target, nearby });
-            setFocusedVerseKey(nearby);
-          }
+      const [book, chapter, verse] = target.split('-');
+      const same = verses.filter(v => v.bibleBookShortTitle === book && Number(v.chapter) === Number(chapter));
+      const neighbor = same.find(v => parseInt(v.verseNr, 10) >= Number(verse)) ?? same.at(-1);
+      if (neighbor) {
+        const nearby = keyOfVerse(neighbor);
+        pendingScroll.current = { target: nearby, explicit };
+        if (explicit) {
+          if (parseInt(neighbor.verseNr, 10) !== Number(verse)) setOmission({ target, nearby });
+          setFocusedVerseKey(nearby);
         }
       }
     }
@@ -521,7 +517,13 @@ export default function ReaderPane({
 
   const scrollNavigateRef = useRef(null);
   useLayoutEffect(() => {
-    scrollNavigateRef.current = onScrollNavigate || onNavigate;
+    // A mounted workspace passes null when hidden. Finish the visible
+    // gesture through its previous callback, then ignore background motion.
+    if (onScrollNavigate === null && pendingSync.current) {
+      scrollNavigateRef.current?.(pendingSync.current);
+      pendingSync.current = null;
+    }
+    scrollNavigateRef.current = onScrollNavigate === undefined ? onNavigate : onScrollNavigate;
   }, [onScrollNavigate, onNavigate]);
 
   useLayoutEffect(() => {
@@ -695,6 +697,18 @@ export default function ReaderPane({
       endTimer = setTimeout(settle, 100);
     }
 
+    // Publish the last touch focus before the workspace flushes its snapshot.
+    function suspend(event) {
+      if (event.type === 'visibilitychange' && !document.hidden) return;
+      if (!noScroll || (!pendingSync.current && !raf)) return;
+      flushSync(() => {
+        if (raf) evaluate();
+        if (pendingSync.current) syncVerse(pendingSync.current);
+        pendingSync.current = null;
+      });
+    }
+    document.addEventListener('visibilitychange', suspend, true);
+    window.addEventListener('pagehide', suspend, true);
     window.addEventListener('reader-mark', mark);
     container.addEventListener('touchstart', onTouchStart, { passive: true });
     container.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -704,6 +718,8 @@ export default function ReaderPane({
     return () => {
       clearTimeout(endTimer);
       touchScrolling.current = false;
+      document.removeEventListener('visibilitychange', suspend, true);
+      window.removeEventListener('pagehide', suspend, true);
       window.removeEventListener('reader-mark', mark);
       container.removeEventListener('touchstart', onTouchStart);
       container.removeEventListener('touchend', onTouchEnd);
