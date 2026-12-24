@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { modulesRouter } from './routes/modules.js';
+import { trackApi } from './middleware/readerTiming.js';
 import { bibleRouter } from './routes/bible.js';
 import { searchRouter } from './routes/search.js';
 import { pdfRouter } from './routes/pdf.js';
@@ -128,6 +129,7 @@ export function createApp() {
     });
   }
 
+  app.use('/api', trackApi);
   app.use(session(sessionOptions));
 
   app.use(attachUser);

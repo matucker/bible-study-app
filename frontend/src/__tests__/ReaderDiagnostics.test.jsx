@@ -95,3 +95,37 @@ it('stops automatically, offers a local file and releases it on discard', () => 
   unmount();
   expect(revokeObjectURL).toHaveBeenCalledWith('blob:test');
 });
+
+it.each([true, false])('exports correlated server samples or a local fallback (available=%s)', async available => {
+  let blob;
+  vi.stubGlobal('URL', { createObjectURL: value => { blob = value; return 'blob:test'; }, revokeObjectURL: vi.fn() });
+  const samples = [{ seq: 1, beforeRouteMs: 2, swordMs: 7, totalMs: 10, closedEarly: false }];
+  const fetch = vi.spyOn(global, 'fetch').mockImplementation(async url => {
+    if (url.endsWith('/reader-timings')) {
+      if (!available) throw Error('private network error');
+      return { ok: true, json: async () => ({ samples }) };
+    }
+    return { ok: true, json: async () => ({ verses: [{ bibleBookShortTitle: 'Luke', chapter: 17 }] }) };
+  });
+  await api.getPassage('BSB', 'Luke 17');
+  expect(fetch.mock.calls[0][1].headers['X-Reader-Trace']).toBeUndefined();
+  const { unmount } = render(<ReaderDiagnostics onClose={vi.fn()} />);
+  const seq = trace('request', { key: 'Luke|17', cached: false });
+  await api.getPassage('BSB', 'Luke 17', undefined, seq);
+  const token = fetch.mock.calls[1][1].headers['X-Reader-Trace'].split(':')[0];
+  expect(token).toMatch(/^[a-f0-9]{32}$/);
+  await act(async () => fireEvent.click(screen.getByText('Stop')));
+  expect(screen.getByText('Save report')).toBeVisible();
+  expect(fetch.mock.calls[2][1].headers['X-Reader-Trace']).toBe(token);
+  const json = await new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.readAsText(blob);
+  });
+  expect(json).not.toContain(token);
+  expect(json).not.toContain('private');
+  const report = JSON.parse(json);
+  expect(report.events.find(e => e.event === 'request').seq).toBe(1);
+  expect(report.server).toEqual(available ? { samples } : { unavailable: true });
+  unmount();
+});

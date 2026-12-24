@@ -23,7 +23,7 @@ it('requests one numbered-book chapter and keeps the original verses in response
 
   const verses = await readChapter('TEST', '1John', 2, signal);
   expect(getPassage).toHaveBeenCalledTimes(1);
-  expect(getPassage).toHaveBeenCalledWith('TEST', '1John 2', signal);
+  expect(getPassage).toHaveBeenCalledWith('TEST', '1John 2', signal, undefined);
   expect(verses).toHaveLength(2);
   expect(verses[0]).toBe(first);
   expect(verses[1]).toBe(second);

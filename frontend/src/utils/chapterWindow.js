@@ -1,5 +1,5 @@
 import { trace } from './readerDiagnostics.js';
-import { readChapter } from './readChapter.js';
+import { hasVerseContent, readChapter } from './readChapter.js';
 import { getAdjacentChapter } from './bibleBooks.js';
 
 let nextWindow = 0;
@@ -103,7 +103,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     // A stalled prefetch owns the same key a swipe needs. Give the first
     // neighbor request a short deadline, then allow slower transfers.
     const deadline = side && !failures.has(key) ? 2500 : 15000;
-    trace?.('request', { id, module, key, side, deadline, cached: recent.has(key), attempt: (failures.get(key) || 0) + 1 });
+    const seq = trace?.('request', { id, module, key, side, deadline, cached: recent.has(key), attempt: (failures.get(key) || 0) + 1 });
     const timeout = setTimeout(() => controller.abort(), deadline);
     let verses;
     try {
@@ -115,9 +115,10 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
           signal.addEventListener('abort', () => reject(new Error('Chapter request timed out')), { once: true });
         });
         verses = await Promise.race([
-          readChapter(module, target.book, target.chapter, signal),
+          readChapter(module, target.book, target.chapter, signal, seq),
           cancelled,
         ]);
+        if (!verses.some(hasVerseContent)) throw new Error('Chapter unavailable');
       }
     } catch (error) {
       trace?.('failure', {
@@ -188,6 +189,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
   window.addEventListener('online', recover);
   return {
     id, snapshot, fill,
+    get ready() { return slots.length > 0; },
     prefetch(side) {
       if (disposed || !slots.length || prefetchedSide === side) return;
       trace?.('prefetch', { ...snapshot(), side });

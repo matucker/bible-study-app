@@ -3,6 +3,7 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { createPortal } from 'react-dom';
 import { api } from '../api/client.js';
 import { BibleReadingLayoutContext } from '../contexts/BibleReadingLayoutContext.js';
+import { hasVerseContent } from '../utils/readChapter.js';
 import { createChapterWindow } from '../utils/chapterWindow.js';
 import useScriptureNotes from '../hooks/useScriptureNotes.js';
 import { getAdjacentChapter, BIBLE_BOOKS } from '../utils/bibleBooks.js';
@@ -53,6 +54,8 @@ const HIGHLIGHT_SWATCH = {
 
 // ─── pure helpers ─────────────────────────────────────────────────────────────
 
+const keyOfVerse = v => `${v.bibleBookShortTitle}-${v.chapter}-${v.verseNr}`;
+
 function groupVerses(verses) {
   const segments = [];
   let prev = null;
@@ -67,7 +70,7 @@ function groupVerses(verses) {
     const hasTitles = v.titles && v.titles.length > 0;
     if (!contiguous || hasTitles) {
       segments.push({
-        key: `${v.bibleBookShortTitle}-${v.chapter}-${v.verseNr}`,
+        key: keyOfVerse(v),
         showHeader: !sameChapter,
         showBookTitle: !sameBook && Number(v.chapter) === 1,
         bookOsis: v.bibleBookShortTitle,
@@ -76,10 +79,12 @@ function groupVerses(verses) {
         verses: [],
       });
     }
-    segments[segments.length - 1].verses.push(v);
+    // Count placeholders for continuity and keep their headings, but never
+    // give an empty row a selectable verse label or scroll focus point.
+    if (hasVerseContent(v)) segments[segments.length - 1].verses.push(v);
     prev = v;
   }
-  return segments;
+  return segments.filter(seg => seg.showHeader || seg.sectionTitles.length || seg.verses.length);
 }
 
 function parseRefToChapter(ref) {
@@ -149,7 +154,9 @@ export default function ReaderPane({
 }) {
   const readingLayout = useContext(BibleReadingLayoutContext);
   const verseByVerse = readingLayout === 'verse-by-verse';
-  const [verses, setVerses] = useState([]);
+  const [records, setRecords] = useState([]);
+  const verses = useMemo(() => records.filter(hasVerseContent), [records]);
+  const [omission, setOmission] = useState(null);
   const [blockedEdges, setBlockedEdges] = useState({});
   const [limitSide, setLimitSide] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -265,7 +272,8 @@ export default function ReaderPane({
     if (leadingChanged && !prependScrollAnchor.current) {
       const container = actualScrollRef.current;
       const retained = slots.find(slot => slot !== added);
-      const fallback = retained && `${retained.book}-${retained.chapter}-${retained.verses[0].verseNr}`;
+      const first = retained?.verses.find(hasVerseContent);
+      const fallback = first && keyOfVerse(first);
       const el = verseRefs.current.get(lastEmittedKey.current) || verseRefs.current.get(fallback);
       if (container && el) {
         prependScrollAnchor.current = {
@@ -275,7 +283,7 @@ export default function ReaderPane({
       }
     }
 
-    setVerses(slots.flatMap(slot => slot.verses));
+    setRecords(slots.flatMap(slot => slot.verses));
     if (removed.length) {
       setHighlightMap(prev => {
         const next = { ...prev };
@@ -346,6 +354,7 @@ export default function ReaderPane({
 
   useLayoutEffect(() => {
     pendingSync.current = null;
+    setOmission(null);
     if (!module || !reference) return;
     let cancelled = false;
 
@@ -361,7 +370,7 @@ export default function ReaderPane({
         leadingSpace.current = 0;
         if (topSentinelRef.current) topSentinelRef.current.style.marginTop = '';
         lastEmittedKey.current = null;
-        setVerses([]);
+        setRecords([]);
         setHighlightMap({});
         setError(null);
         setLoading(true);
@@ -386,12 +395,12 @@ export default function ReaderPane({
     // Non-focusMode: single chapter
     setLoading(true);
     setError(null);
-    setVerses([]);
+    setRecords([]);
     setHighlightMap({});
     api.getPassage(module, reference)
       .then((res) => {
         if (cancelled) return;
-        setVerses(res.verses || []);
+        setRecords(res.verses || []);
         const parsed = parseRefToChapter(reference);
         if (parsed) {
           loadHighlights(parsed.book, parsed.chapter, module);
@@ -407,7 +416,7 @@ export default function ReaderPane({
 
   const alignPendingVerse = useCallback(() => {
     const root = actualScrollRef.current;
-    if (!pendingScroll.current || !root?.clientHeight) return;
+    if (!pendingScroll.current || !root?.clientHeight || !chapters.current?.ready) return;
     const { target, explicit } = pendingScroll.current;
     const el = verseRefs.current.get(target);
     if (!el) return;
@@ -429,8 +438,28 @@ export default function ReaderPane({
   }, []);
 
   useLayoutEffect(() => {
-    if (focusMode) alignPendingVerse();
-  }, [focusMode, verses, reference, alignPendingVerse]);
+    if (!focusMode || !pendingScroll.current || !chapters.current?.ready) return;
+    const { target, explicit } = pendingScroll.current;
+    // Resolve only a confirmed empty record. An absent element can also
+    // mean the requested chapter hasn't arrived yet.
+    if (!verseRefs.current.has(target)) {
+      const empty = records.find(v => keyOfVerse(v) === target && !hasVerseContent(v));
+      if (empty) {
+        const same = verses.filter(v => v.bibleBookShortTitle === empty.bibleBookShortTitle &&
+          Number(v.chapter) === Number(empty.chapter));
+        const neighbor = same.find(v => Number(v.verseNr) > Number(empty.verseNr)) ?? same.at(-1);
+        if (neighbor) {
+          const nearby = keyOfVerse(neighbor);
+          pendingScroll.current = { target: nearby, explicit };
+          if (explicit) {
+            setOmission({ target, nearby });
+            setFocusedVerseKey(nearby);
+          }
+        }
+      }
+    }
+    alignPendingVerse();
+  }, [focusMode, records, verses, reference, alignPendingVerse]);
 
   // Switching between shared and parallel panes changes the overflow ancestor.
   useLayoutEffect(() => {
@@ -1045,7 +1074,7 @@ export default function ReaderPane({
 
   // ── derived ──────────────────────────────────────────────────────────────
 
-  const segments = useMemo(() => groupVerses(verses), [verses]);
+  const segments = useMemo(() => groupVerses(records), [records]);
   const firstVerse = verses[0];
   const hasStrongs = verses.some((v) => v.content?.includes('data-strong='));
 
@@ -1130,6 +1159,14 @@ export default function ReaderPane({
 
       {focusMode && <div ref={topSentinelRef} className="pointer-events-none flex h-1 items-end">{edgeNotice(-1)}</div>}
 
+      {omission && focusedVerseKey === omission.nearby && (
+        <div role="status" className="sticky top-2 z-10 h-0 text-center text-sm">
+          <span className="rounded bg-page px-2 py-1 text-pageMuted shadow">
+            No text for {verseKeyToRef(omission.target)} in {module}. Showing {verseKeyToRef(omission.nearby)}.
+          </span>
+        </div>
+      )}
+
       {loading && verses.length === 0 && <p className="text-pageMuted">Loading…</p>}
       {error && <p className="text-red-600">{error}</p>}
 
@@ -1173,7 +1210,7 @@ export default function ReaderPane({
               {interlinearMode ? (
                 <div className="flex flex-wrap items-start gap-x-2 gap-y-4">
                   {seg.verses.map((v) => {
-                    const verseKey = `${v.bibleBookShortTitle}-${v.chapter}-${v.verseNr}`;
+                    const verseKey = keyOfVerse(v);
                     const isFocused = focusMode && verseKey === focusedVerseKey;
                     const hlEntry = highlightMap[verseKey];
                     const tokens = parseVerseTokens(v.content);
@@ -1219,7 +1256,7 @@ export default function ReaderPane({
               ) : (
                 <p>
                   {seg.verses.map((v) => {
-                    const verseKey = `${v.bibleBookShortTitle}-${v.chapter}-${v.verseNr}`;
+                    const verseKey = keyOfVerse(v);
                     const isFocused = focusMode && verseKey === focusedVerseKey;
                     const hlEntry = highlightMap[verseKey];
                     return (

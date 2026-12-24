@@ -12,7 +12,7 @@ afterEach(() => {
 
 function response(ref) {
   const [bibleBookShortTitle, chapter] = ref.split(' ');
-  return { verses: [{ bibleBookShortTitle, chapter }] };
+  return { verses: [{ bibleBookShortTitle, chapter, content: ref }] };
 }
 
 function open(book, chapter, canDrop = () => true, atEdge) {
