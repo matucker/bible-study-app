@@ -28,7 +28,7 @@ const bootstrapLimiter = process.env.NODE_ENV === 'test' ? noop : rateLimit({
 
 authRouter.get('/bootstrap-status', async (req, res, next) => {
   try {
-    res.json({ setupRequired: await isBootstrapNeeded() });
+    res.set('Cache-Control', 'no-store').json({ setupRequired: await isBootstrapNeeded() });
   } catch (err) {
     next(err);
   }
@@ -76,6 +76,10 @@ authRouter.post('/logout', (req, res, next) => {
 });
 
 authRouter.get('/me', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  // attachUser clears a deleted account's ID, but preserves it on lookup failure.
+  if (req.session.userId && !req.user) return res.status(503).json({ error: 'Session unavailable.' });
+  if (req.user?.suspended) return res.status(403).json({ error: 'Account suspended.' });
   res.json({ user: req.user || null });
 });
 

@@ -200,7 +200,7 @@ export function createApp() {
   // Serve the built React app for everything else (SPA fallback)
   app.use(express.static(FRONTEND_DIST));
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api/')) return next();
+    if (/^\/(?:api|uploads|assets)(?:\/|$)/i.test(req.path) || path.extname(req.path)) return next();
     res.sendFile(path.join(FRONTEND_DIST, 'index.html'));
   });
 
