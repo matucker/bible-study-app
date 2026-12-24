@@ -25,7 +25,11 @@ https://github.com/GSSparks/bible-study-app
 ## Reader status
 Phase 1B (continuous scrolling and reader reliability) is complete as of December 24, 2026.
 The iPad home-screen and desktop Firefox tests on PiServer revision c754d5f (PR #25) covered 49 chapter transitions. All used prefetched text, with no chapter timeouts or retries.
-Keep the opt-in reader diagnostics available for troubleshooting. Phase 6a remains on hold.
+Keep the opt-in reader diagnostics available for troubleshooting.
+
+Phase 6A keeps Bible tabs, translations, parallel panes, verse references and up to 100 navigation entries together in browser localStorage. Each account ID has a separate workspace on this origin. Anonymous visitors share a guest workspace in the same browser profile. Logout switches to that guest workspace and retains the account snapshot for the next login. Clearing site data removes these snapshots. Use separate browser profiles for privacy on shared devices.
+
+The previous workspace had no owner. Only its pane arrangement carries over. Old tab content and unscoped reading history are ignored. Explicit passages take priority on opening. Normal scrolling changes the active tab without adding history entries. Writes settle after 200 ms and flush on hiding or leaving the reader. Browser tabs do not synchronize. The last changed workspace saved for an account wins.
 
 ## Local configuration
 SCRIPTORIUM_BIND_HOST controls the listening address.
