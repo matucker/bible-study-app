@@ -1,6 +1,8 @@
+import { trace } from './readerDiagnostics.js';
 import { readChapter } from './readChapter.js';
 import { getAdjacentChapter } from './bibleBooks.js';
 
+let nextWindow = 0;
 const TARGET = 5;
 // Allow a full two-chapter refill behind a blocked trim. Reserve the
 // last two slots for actual crossings, even if layout never recovers.
@@ -11,6 +13,7 @@ const keyOf = ({ book, chapter }) => `${book}|${chapter}`;
 // Each navigation owns its requests, timers and recently evicted Scripture.
 // Only extend a contiguous edge, even when the two directions finish out of order.
 export function createChapterWindow(module, initial, { commit, canDrop, atEdge, fail, onLimit, onBlocked }) {
+  const id = ++nextWindow;
   const slots = [];
   const pending = new Map();
   const retries = new Map();
@@ -20,6 +23,14 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
   let direction = 1;
   let prefetchedSide = 0;
   let disposed = false;
+
+  function snapshot() {
+    return {
+      id, module, active, direction, slots: slots.map(slot => slot.key),
+      pending: [...pending.keys()], retries: [...retries.keys()], cached: [...recent.keys()],
+      limit: LIMIT, overflow: OVERFLOW,
+    };
+  }
 
   function remember(slot) {
     recent.set(slot.key, slot.verses);
@@ -43,7 +54,10 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
       }
     }
     for (const slot of removed) remember(slot);
-    if (added || removed.length) commit(slots, added, removed, slots[0] !== first || first === added);
+    if (added || removed.length) {
+      trace?.('commit', { ...snapshot(), added: added?.key, removed: removed.map(slot => slot.key) });
+      commit(slots, added, removed, slots[0] !== first || first === added);
+    }
     if (slots.length === LIMIT) {
       const edge = slots.find(slot => slot.key === active);
       const side = edge === slots[0] ? -1 : edge === slots.at(-1) ? 1 : 0;
@@ -89,6 +103,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     // A stalled prefetch owns the same key a swipe needs. Give the first
     // neighbor request a short deadline, then allow slower transfers.
     const deadline = side && !failures.has(key) ? 2500 : 15000;
+    trace?.('request', { id, module, key, side, deadline, cached: recent.has(key), attempt: (failures.get(key) || 0) + 1 });
     const timeout = setTimeout(() => controller.abort(), deadline);
     let verses;
     try {
@@ -105,6 +120,11 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
         ]);
       }
     } catch (error) {
+      trace?.('failure', {
+        id, key, disposed, needed: !!isNeeded(side, key), aborted: controller.signal.aborted,
+        status: Number(error?.status) || null, offline: !navigator.onLine,
+        unavailable: error?.message === 'Chapter unavailable',
+      });
       if (disposed || !isNeeded(side, key)) return;
       if (!side) fail(error.message);
       const attempts = failures.get(key) || 0;
@@ -114,11 +134,14 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
       const shouldRetry = () => attempts < 2 || (side && atEdge?.(side) && !document.hidden);
       const delay = [500, 2000, 10000][attempts] ?? 30000;
       const timer = shouldRetry() ? setTimeout(() => {
-        if (!shouldRetry()) return retries.set(key, null);
+        const retry = shouldRetry();
+        trace?.('retry', { id, key, retry });
+        if (!retry) return retries.set(key, null);
         retries.delete(key);
         fill();
       }, delay) : null;
       retries.set(key, timer);
+      trace?.('backoff', { id, key, delay: timer === null ? null : delay });
       if (side) {
         const reason = controller.signal.aborted ? 'Request timed out' :
           error?.status ? `HTTP ${error.status}` : 'Chapter unavailable';
@@ -131,6 +154,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     }
 
     if (disposed) return;
+    trace?.('loaded', { id, key, verses: verses.length, needed: !!isNeeded(side, key) });
     if (failures.delete(key) && side) onBlocked?.(side, null);
     recent.delete(key);
     const slot = { ...target, key, verses };
@@ -153,6 +177,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
   }
 
   function recover() {
+    if (failures.size) trace?.('reset-retries', { id, keys: [...failures.keys()] });
     if (failures.size) onBlocked?.(0, null);
     for (const timer of retries.values()) clearTimeout(timer);
     retries.clear();
@@ -162,9 +187,10 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
 
   window.addEventListener('online', recover);
   return {
-    fill,
+    id, snapshot, fill,
     prefetch(side) {
       if (disposed || !slots.length || prefetchedSide === side) return;
+      trace?.('prefetch', { ...snapshot(), side });
       prefetchedSide = side;
       preload(side);
     },
@@ -178,12 +204,14 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
       if (active !== key) {
         direction = Math.sign(index - slots.findIndex(slot => slot.key === active));
         active = key;
+        trace?.('focus', { id, active, direction });
         prefetchedSide = 0;
         recover();
       }
       return true;
     },
     dispose() {
+      trace?.('dispose', snapshot());
       disposed = true;
       window.removeEventListener('online', recover);
       for (const controller of pending.values()) controller.abort();

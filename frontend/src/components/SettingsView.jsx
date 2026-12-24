@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import Avatar from './Avatar.jsx';
 
 const MAX_BIO_LENGTH = 1000;
-export default function SettingsView({ user, onUserUpdate, onSaveBibleReadingLayout, onSaveReadingTextSize, onOpenChangePassword, defaultBibleModule, onSetDefaultBibleModule, defaultCommentaryModule, onSetDefaultCommentaryModule, defaultDictionaryModule, onSetDefaultDictionaryModule }) {
+export default function SettingsView({ user, onRecord, onUserUpdate, onSaveBibleReadingLayout, onSaveReadingTextSize, onOpenChangePassword, defaultBibleModule, onSetDefaultBibleModule, defaultCommentaryModule, onSetDefaultCommentaryModule, defaultDictionaryModule, onSetDefaultDictionaryModule }) {
   const username = user?.username ?? '';
 
   // --- Profile (display name, bio, avatar) ---
@@ -400,6 +400,18 @@ export default function SettingsView({ user, onUserUpdate, onSaveBibleReadingLay
           />
           <ReadingTextSize key={user?.id} savedSize={user?.readingTextSize ?? 100} onSave={onSaveReadingTextSize} />
         </div>
+
+        {onRecord && (
+          <div className="mt-4 rounded-md border border-rule bg-panel p-4">
+            <div className="text-sm text-parchment">Reader diagnostics</div>
+            <p className="my-2 text-xs text-muted">
+              Records references, module names, scrolling and load timings locally for up to five minutes.
+              No verse text or notes. Return to the reader and tap Mark when it jumps or stalls.
+              Stop and save the report before reloading. Nothing is uploaded.
+            </p>
+            <button className="py-2 text-sm text-brass underline" onClick={onRecord}>Start reader diagnostics</button>
+          </div>
+        )}
 
         {/* Danger Zone */}
         <div className="mt-4 rounded-md border border-red-900/50 bg-panel p-4">
