@@ -18,7 +18,7 @@ bibleRouter.get('/reader-timings', requireLogin, readerTimings);
 // way a real SWORD commentary keyed for a range would).
 bibleRouter.get('/:module/passage', async (req, res, next) => {
   try {
-    const sample = res.locals.beginPassage?.();
+    const sample = res.locals.beginRead?.();
     const { ref } = req.query;
     if (!ref) return res.status(400).json({ error: 'ref query param is required' });
     if (isBuiltinModuleCode(req.params.module)) {

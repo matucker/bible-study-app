@@ -19,7 +19,11 @@ notesRouter.get('/scripture', async (req, res, next) => {
       return res.status(400).json({ error: 'A chapter or verse reference is required' });
     }
     res.set('Cache-Control', 'private, no-store');
-    res.json(await findScriptureNotes(req.user.id, reference, details === 'true' || reference.includes(':')));
+    const timing = res.locals.beginRead?.();
+    const start = timing && performance.now();
+    const notes = await findScriptureNotes(req.user.id, reference, details === 'true' || reference.includes(':'), timing);
+    if (timing) timing.lookupMs = Math.round(performance.now() - start);
+    res.json(notes);
   } catch (err) {
     next(err);
   }
@@ -31,6 +35,7 @@ notesRouter.get('/scripture', async (req, res, next) => {
 // GET /api/notes                           -> everything, most recent first
 notesRouter.get('/', async (req, res, next) => {
   try {
+    const timing = res.locals.beginRead?.();
     const { reference, prefix, q, freestanding } = req.query;
     const where = { userId: req.user.id };
     if (freestanding === 'true') where.reference = null;
@@ -43,7 +48,9 @@ notesRouter.get('/', async (req, res, next) => {
         { quote: { contains: q, mode: 'insensitive' } },
       ];
     }
+    const start = timing && performance.now();
     const notes = await prisma.note.findMany({ where, orderBy: { updatedAt: 'desc' } });
+    if (timing) timing.lookupMs = Math.round(performance.now() - start);
     res.json(uniquePublishedNotes(notes));
   } catch (err) {
     next(err);

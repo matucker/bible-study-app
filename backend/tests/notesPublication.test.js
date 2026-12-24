@@ -55,6 +55,8 @@ describe('Scripture-tagged publishing', () => {
       await syncSource({ id: source.id, version: (await current()).version, trashed: true });
       expect((await list(agent)).map(n => n.title)).toEqual(['Native']);
       expect(await counts('John 3')).toEqual({});
+      expect((await agent.get('/api/notes/scripture')
+        .query({ reference: 'John 3:16', details: '1' }).expect(200)).body).toEqual([]);
       expect((await agent.get('/api/search?q=Moved').expect(200)).body.notes).toEqual([]);
       expect((await agent.get('/api/auth/me/export').expect(200)).body.notes).toHaveLength(1);
       expect(await syncDb.note.count({ where: { id: original.id } })).toBe(1);

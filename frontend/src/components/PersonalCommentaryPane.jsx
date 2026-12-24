@@ -1,14 +1,18 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useSyncExternalStore } from 'react';
 import MarkdownContent from './MarkdownContent.jsx';
 import PublishedNoteContent from './PublishedNoteContent.jsx';
 import { Upload, Download, Pencil } from 'lucide-react';
-import { api } from '../api/client.js';
+import { api, getNoteVersion, subscribeToNoteChanges } from '../api/client.js';
 
-export default function PersonalCommentaryPane({ reference, onNavigate, isLoggedIn = false }) {
+export default function PersonalCommentaryPane({ reference: focusedReference, visible = true, onNavigate, isLoggedIn = false }) {
   const [entry, setEntry] = useState(null);
   const [matches, setMatches] = useState([]);
   const [loadingEntry, setLoadingEntry] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const version = useSyncExternalStore(subscribeToNoteChanges, getNoteVersion);
+  // A draft always belongs to the passage where editing began.
+  const [editingAt, setEditingAt] = useState(null);
+  const editing = Boolean(editingAt);
+  const reference = editingAt || focusedReference;
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [editorTab, setEditorTab] = useState('write');
@@ -22,44 +26,42 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
   const [importMsg, setImportMsg] = useState(null);
   const [exporting, setExporting] = useState(false);
 
-  const refreshAll = useCallback(() => {
-    if (!isLoggedIn) return;
+  useEffect(() => {
+    if (!visible || !isLoggedIn) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoadingAll(true);
-    api.listAllCommentaryEntries()
-      .then(setAllEntries)
+    api.listAllCommentaryEntries(signal)
+      .then(rows => { if (!signal.aborted) setAllEntries(rows); })
       .catch(() => {})
-      .finally(() => setLoadingAll(false));
-  }, [isLoggedIn]);
-
-  useEffect(() => { refreshAll(); }, [refreshAll]);
+      .finally(() => { if (!signal.aborted) setLoadingAll(false); });
+    return () => controller.abort();
+  }, [visible, isLoggedIn, version]);
 
   useEffect(() => {
-    if (!reference || !isLoggedIn) return;
-    let cancelled = false;
+    if (editing) return;
+    setEntry(null);
+    setMatches([]);
+    setLoadingEntry(false);
+    if (!reference || !visible || !isLoggedIn) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoadingEntry(true);
-    setEditing(false);
     setSaveError(null);
-    api.getCommentaryEntry(reference)
-      .then((e) => {
-        if (cancelled) return;
+    api.getCommentaryEntry(reference, signal)
+      .then(e => {
+        if (signal.aborted) return;
         setEntry(e);
         setTitle(e ? e.title : `Note on ${reference}`);
-        setBody(e ? (e.bodyMd || '') : '');
+        setBody(e?.bodyMd || '');
       })
-      .catch(() => { if (!cancelled) setEntry(null); })
-      .finally(() => { if (!cancelled) setLoadingEntry(false); });
-    return () => { cancelled = true; };
-  }, [reference]);
-
-  useEffect(() => {
-    setMatches([]);
-    if (!reference || !isLoggedIn) return;
-    let cancelled = false;
-    api.getCommentaryMatches(reference).then(rows => {
-      if (!cancelled) setMatches(rows);
+      .catch(e => { if (!signal.aborted) setSaveError(e.message); })
+      .finally(() => { if (!signal.aborted) setLoadingEntry(false); });
+    api.getCommentaryMatches(reference, signal).then(rows => {
+      if (!signal.aborted) setMatches(rows);
     }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [reference, isLoggedIn, allEntries]);
+    return () => controller.abort();
+  }, [reference, visible, isLoggedIn, version, editing]);
 
   async function save() {
     if (!body.trim()) return;
@@ -71,11 +73,7 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
         title: title.trim() || `Note on ${reference}`,
         bodyMd: body,
       });
-      const updated = await api.getCommentaryEntry(reference);
-      setEntry(updated);
-      if (updated) { setTitle(updated.title); setBody(updated.bodyMd || ''); }
-      setEditing(false);
-      refreshAll();
+      setEditingAt(null);
     } catch (e) {
       setSaveError(e.message);
     } finally {
@@ -85,11 +83,11 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
 
   function startEdit() {
     setEditorTab('write');
-    setEditing(true);
+    setEditingAt(reference);
   }
 
   function cancelEdit() {
-    setEditing(false);
+    setEditingAt(null);
     setSaveError(null);
     if (entry) { setTitle(entry.title); setBody(entry.bodyMd || ''); }
     else { setTitle(`Note on ${reference}`); setBody(''); }
@@ -118,13 +116,6 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
       const { imported } = await api.importCommentary(file);
       setImportMsg(`Imported ${imported} entr${imported === 1 ? 'y' : 'ies'}.`);
       setTimeout(() => setImportMsg(null), 3000);
-      refreshAll();
-      if (reference) {
-        const updated = await api.getCommentaryEntry(reference);
-        setEntry(updated);
-        if (updated) { setTitle(updated.title); setBody(updated.bodyMd || ''); }
-        else { setTitle(`Note on ${reference}`); setBody(''); }
-      }
     } catch (err) {
       setImportMsg(`Error: ${err.message}`);
     } finally {
@@ -172,7 +163,7 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
       <div className="shrink-0 border-b border-pageBorder">
         <div className="flex items-center gap-2 px-3 py-2">
           <span className="font-mono text-xs text-pageAccent">{reference || '—'}</span>
-          {!editing && (
+          {!editing && reference && !loadingEntry && !saveError && (
             <button
               onClick={startEdit}
               title={entry ? 'Edit' : 'Write'}
@@ -183,6 +174,7 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
           )}
         </div>
 
+        {!editing && saveError && <p role="alert" className="px-3 text-red-400">{saveError}</p>}
         {loadingEntry ? (
           <p className="px-3 pb-3 text-xs text-pageMuted">Loading…</p>
         ) : editing ? (
@@ -238,7 +230,7 @@ export default function PersonalCommentaryPane({ reference, onNavigate, isLogged
               >
                 {saving ? 'saving…' : entry ? 'Update' : 'Save'}
               </button>
-              <button onClick={cancelEdit} className="text-xs text-pageMuted hover:text-pageText">
+              <button disabled={saving} onClick={cancelEdit} className="text-xs text-pageMuted hover:text-pageText">
                 cancel
               </button>
             </div>

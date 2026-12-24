@@ -45,6 +45,7 @@ personalModulesRouter.post('/save', async (req, res, next) => {
 // GET /api/personal-modules/entries — all entries (id, reference, title, createdAt)
 personalModulesRouter.get('/entries', async (req, res, next) => {
   try {
+    res.locals.beginRead?.();
     res.json(await listAllPersonalCommentaryEntries(req.user.id));
   } catch (err) {
     next(err);
@@ -91,6 +92,7 @@ personalModulesRouter.get('/commentary-refs', async (req, res, next) => {
 // Read-only lookup includes overlapping passages and managed entries.
 personalModulesRouter.get('/commentary-matches', async (req, res, next) => {
   try {
+    res.locals.beginRead?.();
     const reference = req.query.reference;
     if (typeof reference !== 'string' || !reference.trim() || reference.length > 200)
       return res.status(400).json({ error: 'Valid reference required' });
@@ -103,6 +105,7 @@ personalModulesRouter.get('/commentary-matches', async (req, res, next) => {
 // Returns the existing "My Studies" entry for this reference, or 204 if none.
 personalModulesRouter.get('/commentary-entry', async (req, res, next) => {
   try {
+    res.locals.beginRead?.();
     const { reference } = req.query;
     if (!reference) return res.status(400).json({ error: 'reference is required' });
     const entry = await getPersonalCommentaryEntry(reference, req.user.id);

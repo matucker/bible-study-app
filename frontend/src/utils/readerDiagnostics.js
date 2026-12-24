@@ -17,7 +17,7 @@ export function startTrace() {
   };
   let requests = 0;
   trace = (event, fields) => {
-    const seq = event === 'request' && !fields.cached ? ++requests : undefined;
+    const seq = (event === 'request' && !fields.cached) || event === 'study-start' ? ++requests : undefined;
     events[count++ % capacity] = { ms: Math.round(performance.now() - start), event, seq, ...fields };
     return seq;
   };

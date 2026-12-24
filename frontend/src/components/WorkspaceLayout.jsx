@@ -126,8 +126,8 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
   const activeTab = row.tabs.find((t) => t.id === row.activeTabId) || null;
 
   // Keep editors mounted, but fetch linked study content only when visible.
-  const linkedReference = shared.inactiveLayout || (isMobile && row.id !== shared.activeMobilePaneId)
-    ? null : focusedReference;
+  const visible = !shared.inactiveLayout && (!isMobile || row.id === shared.activeMobilePaneId);
+  const linkedReference = visible && !shared.followPaused ? focusedReference : null;
   const paneRef = row.type === 'bible'
     ? (shared.inactiveLayout ? null : activeTab?.reference ?? focusedReference)
     : focusedReference;
@@ -135,13 +135,13 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
   const [hasMaps, setHasMaps] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   useEffect(() => {
-    if (row.type !== 'bible' || !paneRef) { setHasMaps(false); return; }
-    let cancelled = false;
-    api.getMapsForReference(paneRef)
-      .then((maps) => { if (!cancelled) setHasMaps(maps.length > 0); })
-      .catch(() => { if (!cancelled) setHasMaps(false); });
-    return () => { cancelled = true; };
-  }, [paneRef, row.type]);
+    if (row.type !== 'bible' || !paneRef || shared.followPaused) { setHasMaps(false); return; }
+    const controller = new AbortController();
+    api.getMapsForReference(paneRef, controller.signal)
+      .then((maps) => { if (!controller.signal.aborted) setHasMaps(maps.length > 0); })
+      .catch(() => { if (!controller.signal.aborted) setHasMaps(false); });
+    return () => controller.abort();
+  }, [paneRef, row.type, shared.followPaused]);
 
   function handleBibleNavigate(ref) {
     if (activeTab) setBibleTabReference(col.id, row.id, activeTab.id, ref);
@@ -285,6 +285,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
                       onNavigate={handleBibleNavigate}
                       onScrollNavigate={(ref) => {
                         if (activeTab) setBibleTabReference(col.id, row.id, activeTab.id, ref);
+                        shared.onReaderScroll(ref);
                         syncFocusedReference(ref);
                       }}
                       onOpenInTab={(ref) => openVerseTab(item.module, ref)}
@@ -379,7 +380,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
                 <div key={tab.id} className={tab.id === row.activeTabId ? 'h-full' : 'hidden'}>
                   <DictionaryPane
                     module={tab.module}
-                    focusedReference={focusedReference}
+                    focusedReference={tab.id === row.activeTabId ? linkedReference : null}
                     onVerseRefClick={onVerseRefClick}
                     onStrongsClick={onStrongsClick}
                     onOpenInDictionary={openStrongsInDictionary}
@@ -454,7 +455,8 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="min-h-0 flex-1 overflow-hidden">
               <LinksPane
-                focusedReference={focusedReference}
+                focusedReference={linkedReference}
+                refreshNonce={commentaryRefreshNonce}
                 defaultBibleModule={defaultBibleModule}
                 onStrongsClick={onStrongsClick}
                 onVerseRefClick={onVerseRefClick}
@@ -517,7 +519,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
       case 'notes':
         return (
           <div className="min-h-0 flex-1 overflow-hidden">
-            <CellNotePane key={auth?.user?.id ?? 'guest'} isLoggedIn={Boolean(auth?.user)} focusedReference={linkedReference}
+            <CellNotePane visible={visible} key={auth?.user?.id ?? 'guest'} isLoggedIn={Boolean(auth?.user)} focusedReference={linkedReference}
               bibleModule={defaultBibleModule} onNavigate={onNavigate} />
           </div>
         );
@@ -526,7 +528,9 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
         return (
           <div className="min-h-0 flex-1 overflow-hidden">
             <PersonalCommentaryPane
-              reference={focusedReference}
+              key={auth?.user?.id ?? 'guest'}
+              visible={visible}
+              reference={linkedReference}
               onNavigate={onNavigate}
               isLoggedIn={Boolean(auth?.user)}
             />
@@ -723,6 +727,14 @@ export default function WorkspaceLayout({
   const [dragging, setDragging] = useState(null); // { colId, rowId }
   const [over, setOver] = useState(null);
   const [mobilePaneId, setMobilePaneId] = useState(null);
+  // Bible focus follows the wheel immediately. Linked panes only need the
+  // final verse. Direct navigation and opening a mobile pane remain immediate.
+  const [scrollTarget, setScrollTarget] = useState(null);
+  useEffect(() => {
+    if (!scrollTarget) return;
+    const timer = setTimeout(() => setScrollTarget(null), 150);
+    return () => clearTimeout(timer);
+  }, [scrollTarget]);
   // Both layouts stay mounted. Only the current breakpoint should drive
   // passage and map requests for the shared Bible tabs.
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
@@ -900,6 +912,8 @@ export default function WorkspaceLayout({
           ...shared,
           inactiveLayout: desktop,
           activeMobilePaneId,
+          onReaderScroll: setScrollTarget,
+          followPaused: activeMobilePaneId === biblePaneId && scrollTarget === shared.focusedReference,
           onNavigate: (ref) => {
             shared.onNavigate(ref);
             if (biblePaneId) setMobilePaneId(biblePaneId);
@@ -1090,7 +1104,8 @@ export default function WorkspaceLayout({
           <div className="flex min-h-0 min-w-0 flex-col overflow-hidden" style={{ flex: col.flex }}>
             <Column
               col={col}
-              shared={{ ...shared, inactiveLayout: !desktop }}
+              shared={{ ...shared, inactiveLayout: !desktop, onReaderScroll: setScrollTarget,
+                followPaused: scrollTarget !== null && scrollTarget === shared.focusedReference }}
               layoutOps={layoutOps}
               containerRef={containerRef}
               primaryBiblePaneId={primaryBiblePaneId}
