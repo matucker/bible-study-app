@@ -10,33 +10,31 @@ export default function useScriptureNotes(verses, isLoggedIn) {
 
   const requests = useRef(new Map());
   useEffect(() => {
-    requests.current.clear();
+    const current = requests.current;
+    return () => {
+      for (const controller of current.values()) controller.abort();
+      current.clear();
+    };
   }, [isLoggedIn, noteVersion]);
 
   useEffect(() => {
-    if (!isLoggedIn || !visibleChapters) {
-      requests.current.clear();
-      setNoteIndicators({});
-      return;
-    }
-    let active = true;
-    const chapters = visibleChapters.split('|');
+    const chapters = isLoggedIn && visibleChapters ? visibleChapters.split('|') : [];
     const current = requests.current;
-    for (const key of current.keys()) {
-      if (!chapters.includes(key)) current.delete(key);
+    for (const [key, controller] of current) {
+      if (chapters.includes(key)) continue;
+      controller.abort();
+      current.delete(key);
     }
-    Promise.allSettled(chapters.map((chapter) => {
-      if (!current.has(chapter)) current.set(chapter, api.getScriptureNotes(chapter));
-      return current.get(chapter);
-    })).then((results) => {
-      if (!active) return;
-      setNoteIndicators((previous) => Object.fromEntries(results.map((result, index) => {
-        const chapter = chapters[index];
-        if (result.status === 'rejected') current.delete(chapter);
-        return [chapter, result.status === 'fulfilled' ? result.value : previous[chapter]];
-      })));
-    });
-    return () => { active = false; };
+    setNoteIndicators(previous => Object.fromEntries([...current.keys()].map(key => [key, previous[key]])));
+    for (const chapter of chapters) {
+      if (current.has(chapter)) continue;
+      const controller = new AbortController();
+      current.set(chapter, controller);
+      const { signal } = controller;
+      api.getScriptureNotes(chapter, { signal }).then(counts => {
+        if (!signal.aborted) setNoteIndicators(previous => ({ ...previous, [chapter]: counts }));
+      }).catch(() => { if (!signal.aborted) current.delete(chapter); });
+    }
   }, [isLoggedIn, visibleChapters, noteVersion]);
 
   const countNotes = (verse) => isLoggedIn

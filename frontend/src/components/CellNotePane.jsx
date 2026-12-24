@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import MDEditor from '@uiw/react-md-editor';
 import { scriptureEditorPreview } from '../utils/rehypeVerseRefs.js';
 import { ChevronDown, Plus, Save, Trash2, Download } from 'lucide-react';
 import PassageNotesList from './PassageNotesList.jsx';
 import PublishedNoteContent, { isPublishedNote } from './PublishedNoteContent.jsx';
-import { api } from '../api/client.js';
+import { api, getNoteVersion, subscribeToNoteChanges } from '../api/client.js';
 import '@uiw/react-md-editor/markdown-editor.css';
 import '@uiw/react-markdown-preview/markdown.css';
 
 const DEBOUNCE_MS = 2000;
 
-export default function CellNotePane({ isLoggedIn = false, focusedReference = null, bibleModule, onNavigate }) {
+export default function CellNotePane({ visible = true, isLoggedIn = false, focusedReference = null, bibleModule, onNavigate }) {
+  const version = useSyncExternalStore(subscribeToNoteChanges, getNoteVersion);
   const [generalNotes, setGeneralNotes] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -34,24 +35,22 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
 
   // ── Data loading ───────────────────────────────────────────────────────────
 
-  const loadNotes = useCallback(async () => {
-    if (!isLoggedIn) return;
+  useEffect(() => {
+    if (!visible || mode !== 'notes' || !isLoggedIn) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
-    try {
-      const all = await api.listNotes();
+    api.listNotes({ freestanding: true, signal }).then(all => {
+      if (signal.aborted) return;
       setGeneralNotes(
         all
           .filter((n) => !n.reference && !(n.tags || []).includes('personal-commentary') && !n.fromAssistant)
           .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
       );
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [isLoggedIn]);
-
-  useEffect(() => { loadNotes(); }, [loadNotes]);
+    }).catch(e => { if (!signal.aborted) setError(e.message); })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [isLoggedIn, visible, mode, version]);
 
   // ── Note selection helpers ─────────────────────────────────────────────────
 
@@ -331,7 +330,7 @@ export default function CellNotePane({ isLoggedIn = false, focusedReference = nu
       </div>
 
       <div className={mode === 'passage' ? 'min-h-0 flex-1' : 'hidden'}>
-        <PassageNotesList reference={focusedReference} isLoggedIn={isLoggedIn}
+        <PassageNotesList reference={mode === 'passage' ? focusedReference : null} isLoggedIn={isLoggedIn}
           bibleModule={bibleModule} onNavigate={onNavigate} isReadOnly={isPublishedNote}
           renderReadOnly={(note) => (<>
             <p className="text-xs text-pageMuted">From Tucker Network Notes. Edit the original there.</p>

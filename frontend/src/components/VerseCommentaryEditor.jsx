@@ -16,7 +16,8 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
   const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
     setLoadFailed(false);
     setError(null);
@@ -25,9 +26,9 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
     setTitle(`Note on ${reference}`);
     setBody('');
     setTab('write');
-    Promise.all([api.getCommentaryMatches(reference), api.getCommentaryEntry(reference)])
+    Promise.all([api.getCommentaryMatches(reference, signal, true), api.getCommentaryEntry(reference, signal, true)])
       .then(([rows, entry]) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         setMatches(rows);
         if (entry) {
           setEntryId(entry.id);
@@ -39,10 +40,10 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
         if (rows.length && !initialQuote) setTab('read');
       })
       .catch(e => {
-        if (!cancelled) { setLoadFailed(true); setError(e.message || 'Unable to load notes'); }
+        if (!signal.aborted) { setLoadFailed(true); setError(e.message || 'Unable to load notes'); }
       })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, [reference, initialQuote]);
 
   async function save() {

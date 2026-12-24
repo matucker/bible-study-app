@@ -1,6 +1,8 @@
+import { studyRead } from './studyRead.js';
 import { traceToken } from '../utils/readerDiagnostics.js';
 
 const BASE = '/api';
+const passagePath = (module, ref) => `/bible/${encodeURIComponent(module)}/passage?ref=${encodeURIComponent(ref)}`;
 
 const noteChange = new EventTarget();
 let noteVersion = 0;
@@ -25,6 +27,7 @@ async function request(path, options = {}) {
     ...(isFormData ? {} : { headers: { 'Content-Type': 'application/json' } }),
                           ...options,
   });
+  if (res.ok && ['/auth/login', '/auth/logout', '/auth/bootstrap'].includes(path)) noteVersion++;
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error || `Request failed: ${res.status}`);
@@ -56,10 +59,14 @@ export const api = {
   removeModule: (moduleCode) => request(`/modules/${encodeURIComponent(moduleCode)}`, { method: 'DELETE' }),
 
   // Bible text
-  getPassage: (module, ref, signal, seq) => request(`/bible/${encodeURIComponent(module)}/passage?ref=${encodeURIComponent(ref)}`, {
-    signal,
+  getPassage: (module, ref, signal, seq) => request(passagePath(module, ref), {
+    signal, priority: signal ? 'high' : 'auto',
     ...(seq && traceToken && { headers: { 'X-Reader-Trace': traceToken + ':' + seq } }),
   }),
+  getLinkedPassage: (module, ref, signal) =>
+    studyRead(request, passagePath(module, ref), 'linked-passage', signal, false, noteVersion),
+  getCommentary: (module, ref, signal, refresh = 0) =>
+    studyRead(request, passagePath(module, ref), 'commentary', signal, false, [noteVersion, refresh]),
   readerTimings: (token, signal) => request('/bible/reader-timings', {
     signal, cache: 'no-store', headers: { 'X-Reader-Trace': token },
   }),
@@ -79,26 +86,29 @@ export const api = {
   },
 
   // Notes / highlights / bookmarks
-  listNotes: ({ reference, prefix, q, freestanding } = {}) => {
+  listNotes: ({ reference, prefix, q, freestanding, signal } = {}) => {
     const params = new URLSearchParams();
     if (freestanding) params.set('freestanding', 'true');
     else if (reference) params.set('reference', reference);
     else if (prefix) params.set('prefix', prefix);
     if (q) params.set('q', q);
     const qs = params.toString();
-    return request(`/notes${qs ? `?${qs}` : ''}`);
+    const path = `/notes${qs ? `?${qs}` : ''}`;
+    return signal ? studyRead(request, path, 'notes-list', signal, Boolean(freestanding), noteVersion) : request(path);
   },
   getNote: (id) => request(`/notes/${id}`),
-  getScriptureNotes: (reference, { details = false } = {}) =>
-    request(`/notes/scripture?${new URLSearchParams(details ? { reference, details: 'true' } : { reference })}`),
+  getScriptureNotes: (reference, { details = false, signal, urgent = false } = {}) => {
+    const params = new URLSearchParams(details ? { reference, details: 'true' } : { reference });
+    return studyRead(request, '/notes/scripture?' + params, details ? 'notes' : 'indicators', signal, urgent, noteVersion);
+  },
   createNote: (note) => writeNote('/notes', { method: 'POST', body: JSON.stringify(note) }),
   updateNote: (id, patch) => writeNote(`/notes/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
   deleteNote: (id) => writeNote(`/notes/${id}`, { method: 'DELETE' }),
-  listHighlights: ({ reference, prefix } = {}) => {
+  listHighlights: ({ reference, prefix, signal } = {}) => {
     const params = new URLSearchParams();
     if (reference) params.set('reference', reference);
     if (prefix) params.set('prefix', prefix);
-    return request(`/notes/highlights?${params}`);
+    return request(`/notes/highlights?${params}`, { signal, priority: 'low' });
   },
   createHighlight: (h) => request('/notes/highlights', { method: 'POST', body: JSON.stringify(h) }),
   updateHighlightColor: (id, color) => request(`/notes/highlights/${id}`, { method: 'PATCH', body: JSON.stringify({ color }) }),
@@ -151,7 +161,10 @@ export const api = {
   },
 
   // Strong's / dictionary & lexicon browsing
-  getStrongsEntry: (key) => request(`/strongs/${encodeURIComponent(key)}`),
+  getStrongsEntry: (key, signal) => {
+    const path = `/strongs/${encodeURIComponent(key)}`;
+    return signal ? studyRead(request, path, 'lexicon', signal, false, noteVersion) : request(path);
+  },
   listDictionaryKeys: (module) => request(`/dictionary/${encodeURIComponent(module)}/keys`),
   getDictionaryEntry: (module, key) =>
   request(`/dictionary/${encodeURIComponent(module)}/entry?key=${encodeURIComponent(key)}`),
@@ -179,12 +192,15 @@ export const api = {
   savePersonalModule: (payload) => request('/personal-modules/save', { method: 'POST', body: JSON.stringify(payload) }),
   listPersonalCommentaryRefs: (prefix) =>
   request(`/personal-modules/commentary-refs?${new URLSearchParams({ prefix })}`),
-  getCommentaryMatches: (reference) =>
-    request('/personal-modules/commentary-matches?' + new URLSearchParams({ reference })),
-  getCommentaryEntry: (reference) => request(`/personal-modules/commentary-entry?reference=${encodeURIComponent(reference)}`),
+  getCommentaryMatches: (reference, signal, urgent = false) =>
+    studyRead(request, '/personal-modules/commentary-matches?' + new URLSearchParams({ reference }),
+      'commentary-matches', signal, urgent, noteVersion),
+  getCommentaryEntry: (reference, signal, urgent = false) =>
+    studyRead(request, '/personal-modules/commentary-entry?' + new URLSearchParams({ reference }),
+      'commentary-entry', signal, urgent, noteVersion),
   saveCommentaryNote: ({ reference, title, bodyMd }) =>
     writeNote('/personal-modules/commentary-entry', { method: 'PUT', body: JSON.stringify({ reference, title, bodyMd }) }),
-  listAllCommentaryEntries: () => request('/personal-modules/entries'),
+  listAllCommentaryEntries: signal => studyRead(request, '/personal-modules/entries', 'commentary-list', signal, false, noteVersion),
   exportCommentary: async () => {
     const res = await fetch('/api/personal-modules/export');
     if (!res.ok) throw new Error('Export failed');
@@ -412,8 +428,8 @@ export const api = {
   },
 
   getAllMaps: () => request('/bible-maps/all'),
-  getMapsForReference: (ref) =>
-    request(`/bible-maps/for-reference?ref=${encodeURIComponent(ref)}`),
+  getMapsForReference: (ref, signal) =>
+    request(`/bible-maps/for-reference?ref=${encodeURIComponent(ref)}`, { signal, priority: 'low' }),
 
   // e-Sword Library (eswordlibrary.com)
   fetchESwordCatalog: () => request('/esword-library/catalog'),

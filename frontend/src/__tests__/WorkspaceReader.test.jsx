@@ -20,7 +20,8 @@ it('loads linked notes and commentary only when visible and follows the latest v
   vi.spyOn(api, 'getMapsForReference').mockResolvedValue([]);
   vi.spyOn(api, 'listHighlights').mockResolvedValue([]);
   const notes = vi.spyOn(api, 'getScriptureNotes').mockImplementation(async (_, options) => options?.details ? [] : {});
-  const passage = vi.spyOn(api, 'getPassage').mockImplementation(async (module, ref) => ({
+  const passage = vi.spyOn(api, 'getCommentary').mockResolvedValue({ verses: [] });
+  vi.spyOn(api, 'getPassage').mockImplementation(async (module, ref) => ({
     verses: module === 'BSB' ? [{ bibleBookShortTitle: 'Luke', chapter: ref.split(' ')[1], verseNr: 1, content: ref }] : [],
   }));
   const columns = ['bible', 'commentary', 'notes', 'crossrefs'].map((type, i) => ({
@@ -41,7 +42,7 @@ it('loads linked notes and commentary only when visible and follows the latest v
     rerender(workspace('Luke 19:' + verse));
     await act(async () => {});
   }
-  expect(notes).toHaveBeenCalledWith('Luke 19');
+  expect(notes).toHaveBeenCalledWith('Luke 19', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   expect(linked()).toEqual([]);
   fireEvent.click(screen.getByTitle('Commentary'));
   await act(async () => {});
@@ -51,7 +52,7 @@ it('loads linked notes and commentary only when visible and follows the latest v
   expect(linked()).toEqual(['Luke 19:4', 'Luke 19:4']);
   fireEvent.click(screen.getByTitle('Cross-refs'));
   await act(async () => {});
-  expect(passage).toHaveBeenCalledWith('TSK', 'Luke 19:4');
+  expect(passage).toHaveBeenCalledWith('TSK', 'Luke 19:4', expect.any(AbortSignal));
   media.matches = true;
   act(() => resize());
   rerender(workspace('Luke 19:5'));

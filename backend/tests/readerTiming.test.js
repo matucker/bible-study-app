@@ -35,13 +35,27 @@ it('returns only opted-in numeric passage measurements to the originating sessio
   }
 });
 
+it('correlates linked note lookup time without exposing reference or content', async () => {
+  const agent = createAuthAgent(await getApp());
+  await bootstrapTestAdmin(agent);
+  await agent.post('/api/notes').send({ body: 'private', reference: 'John 3:16' });
+  await agent.get('/api/notes/scripture?reference=John%203:16&details=true').set(header, token + ':8').expect(200);
+  const { body } = await agent.get(endpoint).set(header, token).expect(200);
+  expect(body.samples).toMatchObject([{ seq: 8, notesChecked: 1, lookupMs: expect.any(Number), status: 200 }]);
+  expect(JSON.stringify(body)).not.toMatch(/John|private/);
+  await agent.get('/api/personal-modules/commentary-entry?reference=John%203:16')
+    .set(header, token + ':9').expect(204);
+  const personal = await agent.get(endpoint).set(header, token).expect(200);
+  expect(personal.body.samples[1]).toMatchObject({ seq: 9, status: 204, totalMs: expect.any(Number) });
+});
+
 it('counts concurrent requests, distinguishes disconnects and expires the recording', () => {
   vi.useFakeTimers();
   try {
     const req = { method: 'GET', path: '/bible/BSB/passage', user: {}, sessionID: 'test' };
     function begin(seq) {
       const res = Object.assign(new EventEmitter(), { locals: {} });
-      trackApi({ ...req, get: () => token + ':' + seq }, res, () => res.locals.beginPassage());
+      trackApi({ ...req, get: () => token + ':' + seq }, res, () => res.locals.beginRead());
       return res;
     }
     const samples = () => readerTimings({ ...req, get: () => token }, { set() {}, json: data => data.samples });
