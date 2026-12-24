@@ -10,7 +10,7 @@ const keyOf = ({ book, chapter }) => `${book}|${chapter}`;
 
 // Each navigation owns its requests, timers and recently evicted Scripture.
 // Only extend a contiguous edge, even when the two directions finish out of order.
-export function createChapterWindow(module, initial, { commit, canDrop, atEdge, fail, onLimit }) {
+export function createChapterWindow(module, initial, { commit, canDrop, atEdge, fail, onLimit, onBlocked }) {
   const slots = [];
   const pending = new Map();
   const retries = new Map();
@@ -83,6 +83,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     if (!target) return;
     const key = keyOf(target);
     if (pending.has(key) || retries.has(key)) return;
+    if (side && failures.get(key) >= 3) onBlocked?.(side, null);
     const controller = new AbortController();
     pending.set(key, controller);
     // A stalled prefetch owns the same key a swipe needs. Give the first
@@ -118,6 +119,11 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
         fill();
       }, delay) : null;
       retries.set(key, timer);
+      if (side) {
+        const reason = controller.signal.aborted ? 'Request timed out' :
+          error?.status ? `HTTP ${error.status}` : 'Chapter unavailable';
+        onBlocked?.(side, { reason, canRetry: attempts >= 2 });
+      }
       return;
     } finally {
       clearTimeout(timeout);
@@ -125,7 +131,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     }
 
     if (disposed) return;
-    failures.delete(key);
+    if (failures.delete(key) && side) onBlocked?.(side, null);
     recent.delete(key);
     const slot = { ...target, key, verses };
     if (isNeeded(side, key)) {
@@ -147,6 +153,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
   }
 
   function recover() {
+    if (failures.size) onBlocked?.(0, null);
     for (const timer of retries.values()) clearTimeout(timer);
     retries.clear();
     failures.clear();

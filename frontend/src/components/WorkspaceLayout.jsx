@@ -125,6 +125,9 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
 
   const activeTab = row.tabs.find((t) => t.id === row.activeTabId) || null;
 
+  // Keep editors mounted, but fetch linked study content only when visible.
+  const linkedReference = shared.inactiveLayout || (isMobile && row.id !== shared.activeMobilePaneId)
+    ? null : focusedReference;
   const paneRef = row.type === 'bible'
     ? (shared.inactiveLayout ? null : activeTab?.reference ?? focusedReference)
     : focusedReference;
@@ -333,7 +336,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
                 <div key={tab.id} className={tab.id === row.activeTabId ? 'h-full' : 'hidden'}>
                   <CommentaryPane
                     module={tab.module}
-                    reference={focusedReference}
+                    reference={tab.id === row.activeTabId ? linkedReference : null}
                     bibleModule={defaultBibleModule}
                     onNavigate={onNavigate}
                     onStrongsClick={onStrongsClick}
@@ -416,7 +419,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="min-h-0 flex-1 overflow-hidden">
               <CrossRefPane
-                reference={focusedReference}
+                reference={linkedReference}
                 module={defaultBibleModule}
                 onVerseRefClick={onVerseRefClick}
                 onNavigate={openExternalRef}
@@ -514,7 +517,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
       case 'notes':
         return (
           <div className="min-h-0 flex-1 overflow-hidden">
-            <CellNotePane key={auth?.user?.id ?? 'guest'} isLoggedIn={Boolean(auth?.user)} focusedReference={focusedReference}
+            <CellNotePane key={auth?.user?.id ?? 'guest'} isLoggedIn={Boolean(auth?.user)} focusedReference={linkedReference}
               bibleModule={defaultBibleModule} onNavigate={onNavigate} />
           </div>
         );
@@ -896,6 +899,7 @@ export default function WorkspaceLayout({
         const mobileShared = {
           ...shared,
           inactiveLayout: desktop,
+          activeMobilePaneId,
           onNavigate: (ref) => {
             shared.onNavigate(ref);
             if (biblePaneId) setMobilePaneId(biblePaneId);

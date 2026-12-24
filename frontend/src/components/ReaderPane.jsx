@@ -149,6 +149,7 @@ export default function ReaderPane({
   const readingLayout = useContext(BibleReadingLayoutContext);
   const verseByVerse = readingLayout === 'verse-by-verse';
   const [verses, setVerses] = useState([]);
+  const [blockedEdges, setBlockedEdges] = useState({});
   const [limitSide, setLimitSide] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -360,8 +361,12 @@ export default function ReaderPane({
         setError(null);
         setLoading(true);
         setLimitSide(0);
+        setBlockedEdges({});
         chapters.current = createChapterWindow(module, parsed, {
           commit: commitChapter, canDrop, atEdge, fail: setError, onLimit: setLimitSide,
+          onBlocked(side, status) {
+            setBlockedEdges(prev => side ? { ...prev, [side]: status } : {});
+          },
         });
         chapters.current.fill();
       } else if (emitted) return;
@@ -528,6 +533,9 @@ export default function ReaderPane({
     }
 
     function evaluate() {
+      // Clearing the old window can fire a native scroll to zero before the
+      // new chapter arrives. Keep its pending alignment and scroll reserve.
+      if (!selectionContentRef.current || !container.clientHeight) return;
       const start = leadingSpace.current;
       // Stop a fling at the rendered boundary while a request is outstanding.
       if (container.scrollTop < start && container.scrollHeight > start) container.scrollTop = start;
@@ -1020,6 +1028,20 @@ export default function ReaderPane({
     if (!edge || focusedVerseKey !== `${edge.bibleBookShortTitle}-${edge.chapter}-${edge.verseNr}`) return null;
     const next = getAdjacentChapter(edge.bibleBookShortTitle, Number(edge.chapter), side);
     if (!next) return null;
+    const blocked = blockedEdges[side];
+    if (blocked) {
+      return (
+        <div role="status" className="text-pageMuted">
+          {blocked.reason}.{' '}
+          {blocked.canRetry ? (
+            <button type="button" className="pointer-events-auto py-2 text-pageAccent underline"
+              onClick={() => chapters.current?.retryFailed()}>
+              Retry {next.book} {next.chapter}
+            </button>
+          ) : <>Retrying {next.book} {next.chapter}…</>}
+        </div>
+      );
+    }
     return <p role="status" className="text-pageMuted">Waiting for {next.book} {next.chapter}…</p>;
   }
 
