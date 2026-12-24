@@ -9,6 +9,7 @@ import BooksView from './BooksView.jsx';
 import CellView from './CellView.jsx';
 import TopicGuidePane from './TopicGuidePane.jsx';
 import PlaceholderView from './PlaceholderView.jsx';
+import ReaderDiagnostics from './ReaderDiagnostics.jsx';
 import SettingsView from './SettingsView.jsx';
 import AdminView from './AdminView.jsx';
 import ScriptoriumsView from './ScriptoriumsView.jsx';
@@ -67,6 +68,8 @@ function useOpened(open) {
 }
 
 export default function AppShell({ auth }) {
+  const [recordingFor, setRecordingFor] = useState(null);
+  useEffect(() => { setRecordingFor(null); }, [auth.user?.id]);
   const readingTextSize = auth.user?.readingTextSize ?? 100;
   useEffect(() => {
     const root = document.documentElement;
@@ -414,6 +417,7 @@ export default function AppShell({ auth }) {
           <span className="ml-3 flex-1 font-display text-lg tracking-wide">{brandName}</span>
         </div>
 
+      {auth.user && recordingFor === auth.user.id && <ReaderDiagnostics onClose={() => setRecordingFor(null)} />}
       <main className="min-h-0 flex-1 overflow-hidden">
         {/* Deliberately always mounted, visibility toggled rather than
             conditionally rendered like every other view below — Passages
@@ -454,6 +458,7 @@ export default function AppShell({ auth }) {
         </div>
         {activeView === 'settings' && (
           <SettingsView
+            onRecord={!auth.user || recordingFor === auth.user.id ? null : () => setRecordingFor(auth.user.id)}
             user={auth.user}
             onUserUpdate={auth.refresh}
             onSaveBibleReadingLayout={auth.saveBibleReadingLayout}
