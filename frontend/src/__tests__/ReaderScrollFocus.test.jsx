@@ -260,7 +260,7 @@ it('recovers at the bottom of John 1 after prefetch retries expire without an on
   Object.defineProperties(root, { clientHeight: { value: 500 }, scrollHeight: { value: 2000 } });
   await act(async () => vi.advanceTimersByTimeAsync(10000));
   expect(attempts).toBe(3);
-  expect(screen.getByRole('status')).toHaveTextContent('Waiting for John 2');
+  expect(screen.getByRole('status')).toHaveTextContent('Retry John 2');
   expect(root.querySelector('[data-versekey="John-2-1"]')).toBeNull();
   root.scrollTop = 1499.75;
   fireEvent.scroll(root);
@@ -365,4 +365,63 @@ it('starts upward lookahead while the same long verse is still active', async ()
   expect(navigate).not.toHaveBeenCalled();
   expect(requests()).toContain('Mark 11');
   expect(requests()).not.toContain('Mark 17');
+});
+
+it('keeps explicit alignment and leading space when clearing old chapters resets the scrollport', async () => {
+  let release;
+  mockChapters(ref => ref === 'Luke 18' ? new Promise(resolve => { release = resolve; }) : null,
+    { 'Luke 18': 43 });
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  const navigate = vi.fn();
+  const pane = ref => <ReaderPane module="BSB" reference={ref} focusMode onScrollNavigate={navigate} />;
+  const { container, rerender } = render(pane('Mark 14:1'));
+  await act(async () => {});
+  const root = container.firstElementChild;
+  const space = () => parseFloat(root.firstElementChild.style.marginTop);
+  expect(space()).toBeGreaterThan(0);
+
+  rerender(pane('Luke 18:43'));
+  root.scrollTop = 0;
+  fireEvent.scroll(root);
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(root.querySelector('[data-versekey]')).toBeNull();
+  await act(async () => release());
+  expect(space()).toBeGreaterThan(0);
+  expect(root.querySelector('[data-versekey="Luke-18-43"]')).toHaveClass('bg-brass/10');
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['Luke 14:1', 'Luke 13'],
+  ['Luke 21:38', 'Luke 22'],
+])('explains repeated failures at %s and retries without moving the reader', async (reference, missing) => {
+  let attempts = 0;
+  mockChapters(ref => {
+    if (ref === missing && ++attempts <= 3) throw Object.assign(Error('Unavailable'), { status: 503 });
+  }, { 'Luke 21': 38 });
+  const { container } = render(<ReaderPane module="BSB" reference={reference} focusMode onScrollNavigate={vi.fn()} />);
+  await act(async () => {});
+  const root = container.firstElementChild;
+  const current = root.querySelector('[data-versekey="' + reference.replace(/[ :]/g, '-') + '"]');
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByRole('status')).toHaveTextContent('HTTP 503');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry ' + missing }));
+  await act(async () => {});
+  expect(attempts).toBe(4);
+  expect(current).toBeInTheDocument();
+  expect(screen.getByText(missing)).toBeInTheDocument();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+it('reports a timed-out Luke 22 request during automatic recovery', async () => {
+  let attempts = 0;
+  mockChapters(ref => ref === 'Luke 22' && ++attempts === 1 ? new Promise(() => {}) : null,
+    { 'Luke 21': 38 });
+  render(<ReaderPane module="BSB" reference="Luke 21:38" focusMode />);
+  await act(async () => {});
+  await act(async () => vi.advanceTimersByTimeAsync(2600));
+  expect(screen.getByRole('status')).toHaveTextContent('Request timed out. Retrying Luke 22');
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByText('Luke 22')).toBeInTheDocument();
 });
