@@ -22,6 +22,11 @@ https://github.com/GSSparks/bible-study-app
 - Configurable backend listening address.
 - Dependency lock file synchronization.
 
+## Reader status
+Phase 1B (continuous scrolling and reader reliability) is complete as of December 24, 2026.
+The iPad home-screen and desktop Firefox tests on PiServer revision c754d5f (PR #25) covered 49 chapter transitions. All used prefetched text, with no chapter timeouts or retries.
+Keep the opt-in reader diagnostics available for troubleshooting. Phase 6a remains on hold.
+
 ## Local configuration
 SCRIPTORIUM_BIND_HOST controls the listening address.
 Credentials, databases, Bible modules and personal notes
