@@ -1,3 +1,5 @@
+import { traceToken } from '../utils/readerDiagnostics.js';
+
 const BASE = '/api';
 
 const noteChange = new EventTarget();
@@ -54,7 +56,13 @@ export const api = {
   removeModule: (moduleCode) => request(`/modules/${encodeURIComponent(moduleCode)}`, { method: 'DELETE' }),
 
   // Bible text
-  getPassage: (module, ref, signal) => request(`/bible/${encodeURIComponent(module)}/passage?ref=${encodeURIComponent(ref)}`, { signal }),
+  getPassage: (module, ref, signal, seq) => request(`/bible/${encodeURIComponent(module)}/passage?ref=${encodeURIComponent(ref)}`, {
+    signal,
+    ...(seq && traceToken && { headers: { 'X-Reader-Trace': traceToken + ':' + seq } }),
+  }),
+  readerTimings: (token, signal) => request('/bible/reader-timings', {
+    signal, cache: 'no-store', headers: { 'X-Reader-Trace': token },
+  }),
   comparePassage: (modules, ref) => request('/bible/compare', { method: 'POST', body: JSON.stringify({ modules, ref }) }),
 
   // Search

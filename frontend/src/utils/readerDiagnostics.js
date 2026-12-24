@@ -1,8 +1,10 @@
 // Session-only. Call sites supply measurements and reader identifiers only.
 // Never include response bodies, raw errors, URLs, DOM text or account data.
 export let trace;
+export let traceToken;
 
 export function startTrace() {
+  traceToken = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
   const start = performance.now();
   const events = [];
   let count = 0;
@@ -13,8 +15,11 @@ export function startTrace() {
     standalone: !!(navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches),
     firefox: /FxiOS|Firefox/.test(navigator.userAgent),
   };
+  let requests = 0;
   trace = (event, fields) => {
-    events[count++ % capacity] = { ms: Math.round(performance.now() - start), event, ...fields };
+    const seq = event === 'request' && !fields.cached ? ++requests : undefined;
+    events[count++ % capacity] = { ms: Math.round(performance.now() - start), event, seq, ...fields };
+    return seq;
   };
   function environment() {
     trace('environment', { width: innerWidth, height: innerHeight, hidden: document.hidden, online: navigator.onLine });
@@ -56,6 +61,7 @@ export function startTrace() {
   return () => {
     trace('stop');
     trace = undefined;
+    traceToken = undefined;
     cancelAnimationFrame(frame);
     observer?.disconnect();
     for (const name of listeners) window.removeEventListener(name, environment);

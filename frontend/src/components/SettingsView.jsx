@@ -405,9 +405,10 @@ export default function SettingsView({ user, onRecord, onUserUpdate, onSaveBible
           <div className="mt-4 rounded-md border border-rule bg-panel p-4">
             <div className="text-sm text-parchment">Reader diagnostics</div>
             <p className="my-2 text-xs text-muted">
-              Records references, module names, scrolling and load timings locally for up to five minutes.
+              Records references, module names and scrolling locally for up to five minutes.
+              The server keeps request timings in memory for six minutes to include in your report.
               No verse text or notes. Return to the reader and tap Mark when it jumps or stalls.
-              Stop and save the report before reloading. Nothing is uploaded.
+              Stop and save the report before reloading. The report stays on this device.
             </p>
             <button className="py-2 text-sm text-brass underline" onClick={onRecord}>Start reader diagnostics</button>
           </div>

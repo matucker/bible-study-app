@@ -1,3 +1,5 @@
+import { requireLogin } from '../middleware/auth.js';
+import { readerTimings } from '../middleware/readerTiming.js';
 import { Router } from 'express';
 import { swordService } from '../services/swordService.js';
 import { isPersonalModuleCode, getPersonalPassage } from '../services/personalModuleService.js';
@@ -5,6 +7,8 @@ import { isMdModuleCode, mdDirName, getMdPassage } from '../services/mdModuleSer
 import { isBuiltinModuleCode } from '../services/builtinLexiconService.js';
 
 export const bibleRouter = Router();
+
+bibleRouter.get('/reader-timings', requireLogin, readerTimings);
 
 // GET /api/bible/:module/passage?ref=John 3:16
 // A personal COMMENTARY module's "passage" is whatever saved entries
@@ -14,6 +18,7 @@ export const bibleRouter = Router();
 // way a real SWORD commentary keyed for a range would).
 bibleRouter.get('/:module/passage', async (req, res, next) => {
   try {
+    const sample = res.locals.beginPassage?.();
     const { ref } = req.query;
     if (!ref) return res.status(400).json({ error: 'ref query param is required' });
     if (isBuiltinModuleCode(req.params.module)) {
@@ -38,7 +43,13 @@ bibleRouter.get('/:module/passage', async (req, res, next) => {
       const verses = await getPersonalPassage(req.params.module, ref, req.user.id);
       return res.json({ module: req.params.module, reference: ref, verses });
     }
-    const verses = swordService.getPassage(req.params.module, ref);
+    const start = sample && performance.now();
+    let verses;
+    try {
+      verses = swordService.getPassage(req.params.module, ref);
+    } finally {
+      if (sample) sample.swordMs = Math.round(performance.now() - start);
+    }
     res.json({ module: req.params.module, reference: ref, verses });
   } catch (err) {
     next(err);
