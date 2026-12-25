@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, searchForWorkspaceRoot } from 'vite';
+import { buildBibles } from './offline/buildBibles.js';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
@@ -12,6 +13,7 @@ export default defineConfig({
       name: 'offline-startup',
       apply: 'build',
       writeBundle({ dir }, bundle) {
+        buildBibles(dir);
         // Follow only the entry's static imports. PDF export stays online.
         const files = new Set(['index.html', 'logo.svg']);
         function visit(chunk) {

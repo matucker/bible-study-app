@@ -12,7 +12,7 @@ const keyOf = ({ book, chapter }) => `${book}|${chapter}`;
 
 // Each navigation owns its requests, timers and recently evicted Scripture.
 // Only extend a contiguous edge, even when the two directions finish out of order.
-export function createChapterWindow(module, initial, { commit, canDrop, atEdge, fail, onLimit, onBlocked }) {
+export function createChapterWindow(module, initial, { localOnly, commit, canDrop, atEdge, fail, onLimit, onBlocked }) {
   const id = ++nextWindow;
   const slots = [];
   const pending = new Map();
@@ -115,7 +115,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
           signal.addEventListener('abort', () => reject(new Error('Chapter request timed out')), { once: true });
         });
         verses = await Promise.race([
-          readChapter(module, target.book, target.chapter, signal, seq),
+          readChapter(module, target.book, target.chapter, signal, seq, localOnly),
           cancelled,
         ]);
         if (!verses.some(hasVerseContent)) throw new Error('Chapter unavailable');
@@ -132,7 +132,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
       failures.set(key, attempts + 1);
       // Once a reader reaches the last available chapter, no further
       // scroll event is guaranteed. Recheck that edge after a cooldown.
-      const shouldRetry = () => attempts < 2 || (side && atEdge?.(side) && !document.hidden);
+      const shouldRetry = () => !localOnly && (attempts < 2 || (side && atEdge?.(side) && !document.hidden));
       const delay = [500, 2000, 10000][attempts] ?? 30000;
       const timer = shouldRetry() ? setTimeout(() => {
         const retry = shouldRetry();
@@ -146,7 +146,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
       if (side) {
         const reason = controller.signal.aborted ? 'Request timed out' :
           error?.status ? `HTTP ${error.status}` : 'Chapter unavailable';
-        onBlocked?.(side, { reason, canRetry: attempts >= 2 });
+        onBlocked?.(side, { reason, canRetry: localOnly || attempts >= 2 });
       }
       return;
     } finally {
@@ -198,7 +198,7 @@ export function createChapterWindow(module, initial, { commit, canDrop, atEdge, 
     },
     contains: slot => slots.includes(slot),
     retryFailed() {
-      if ([...retries.keys()].some(key => failures.get(key) >= 3)) recover();
+      if ([...retries.keys()].some(key => localOnly || failures.get(key) >= 3)) recover();
     },
     focus(key) {
       const index = slots.findIndex(slot => slot.key === key);

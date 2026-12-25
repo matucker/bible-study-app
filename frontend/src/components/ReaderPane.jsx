@@ -3,6 +3,8 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { createPortal, flushSync } from 'react-dom';
 import { api } from '../api/client.js';
 import { BibleReadingLayoutContext } from '../contexts/BibleReadingLayoutContext.js';
+import FootnotePopup from './FootnotePopup.jsx';
+import { watchBible } from '../utils/offlineBibles.js';
 import { hasVerseContent } from '../utils/readChapter.js';
 import { createChapterWindow } from '../utils/chapterWindow.js';
 import useScriptureNotes from '../hooks/useScriptureNotes.js';
@@ -136,6 +138,7 @@ export default function ReaderPane({
   module,
   reference,
   focusMode = false,
+  localOnly = false,
   noScroll = false,
   onNavigate,
   onScrollNavigate,
@@ -154,6 +157,9 @@ export default function ReaderPane({
 }) {
   const readingLayout = useContext(BibleReadingLayoutContext);
   const verseByVerse = readingLayout === 'verse-by-verse';
+  const [editionVersion, setEditionVersion] = useState(0);
+  useEffect(() => watchBible(module, () => setEditionVersion(n => n + 1)), [module]);
+  const [footnote, setFootnote] = useState(null);
   const [records, setRecords] = useState([]);
   const verses = useMemo(() => records.filter(hasVerseContent), [records]);
   const [omission, setOmission] = useState(null);
@@ -327,7 +333,7 @@ export default function ReaderPane({
 
   // ── Codex entries — shared fetch, one request across all instances ─────
   useEffect(() => {
-    if (_codexEntriesCache) return;
+    if (localOnly || _codexEntriesCache) return;
     if (_codexEntriesFetching) {
       _codexEntriesListeners.push(setCodexEntries);
       return () => {
@@ -344,16 +350,17 @@ export default function ReaderPane({
         _codexEntriesListeners.length = 0;
       })
       .catch(() => { _codexEntriesFetching = false; });
-  }, []);
+  }, [localOnly]);
 
   useLayoutEffect(() => () => {
     chapters.current?.dispose();
     chapters.current = null;
     pendingScroll.current = null;
-  }, [focusMode, module, refreshNonce, commitChapter]);
+  }, [focusMode, module, refreshNonce, commitChapter, editionVersion, localOnly]);
 
   useLayoutEffect(() => {
     pendingSync.current = null;
+    setFootnote(null);
     setOmission(null);
     if (!module || !reference) return;
     let cancelled = false;
@@ -377,7 +384,7 @@ export default function ReaderPane({
         setLimitSide(0);
         setBlockedEdges({});
         chapters.current = createChapterWindow(module, parsed, {
-          commit: commitChapter, canDrop, atEdge, fail: setError, onLimit: setLimitSide,
+          localOnly, commit: commitChapter, canDrop, atEdge, fail: setError, onLimit: setLimitSide,
           onBlocked(side, status) {
             setBlockedEdges(prev => side ? { ...prev, [side]: status } : {});
           },
@@ -410,7 +417,7 @@ export default function ReaderPane({
       .finally(()  => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [module, reference, focusMode, refreshNonce, commitChapter, loadHighlights]);
+  }, [module, reference, focusMode, refreshNonce, commitChapter, loadHighlights, editionVersion, localOnly]);
 
   // ── scroll to pending verse ──────────────────────────────────────────────
 
@@ -1076,6 +1083,11 @@ export default function ReaderPane({
       const verseSpan = sup.closest('[data-versekey]');
       if (verseSpan) { onNavigate?.(verseKeyToRef(verseSpan.dataset.versekey)); return; }
     }
+    const note = e.target.closest('.footnote-marker')?.dataset.note;
+    if (note) {
+      setFootnote({ text: note, x: e.clientX, y: e.clientY, portal: e.target.closest('dialog') });
+      return;
+    }
     const codexRef = e.target.closest('.codex-ref-marker');
     if (codexRef?.dataset.query) { onSearchTopical?.(codexRef.dataset.query); return; }
     const xref = e.target.closest('.xref-marker');
@@ -1193,7 +1205,7 @@ export default function ReaderPane({
           className="font-display text-base leading-relaxed reading-text text-pageText verse-content bible-reader-text"
           onClick={handleClick}
           onPointerDown={(event) => { selectionPointer.current = event.pointerType; }}
-          onContextMenu={handleContextMenu}
+          onContextMenu={localOnly ? undefined : handleContextMenu}
         >
           {segments.map((seg, segIdx) => {
             const bookInfo = BOOK_BY_OSIS[seg.bookOsis];
@@ -1291,7 +1303,7 @@ export default function ReaderPane({
                       >
                         {renderVerseLabel(v, verseKey, 'mr-1 cursor-pointer select-none text-xs text-pageAccent hover:text-brass')}
                         <span className="bible-verse-body">
-                          <VerseText content={v.content} entries={codexEntries} />
+                          <VerseText content={v.content} entries={localOnly ? null : codexEntries} />
                         </span>{' '}
                       </span>
                     );
@@ -1308,6 +1320,8 @@ export default function ReaderPane({
       {!loading && !error && verses.length === 0 && reference && (
         <p className="text-pageMuted">No text for {reference} in {module}.</p>
       )}
+
+      {footnote && <FootnotePopup {...footnote} onClose={() => setFootnote(null)} />}
 
       {/* Right-click context menu */}
       {contextMenu && createPortal(
@@ -1392,7 +1406,7 @@ export default function ReaderPane({
         );
       })()}
 
-      {phraseSelection && (
+      {!localOnly && phraseSelection && (
         <ScriptureSelectionToolbar
           selection={phraseSelection}
           showLanguage={phraseSelection.strongsSequence.length > 0 ||

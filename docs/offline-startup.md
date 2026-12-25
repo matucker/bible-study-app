@@ -1,10 +1,10 @@
 # Optional offline startup
 
-Open the navigation menu on the production build, expand **Offline startup** and select **Enable**. Wait for **Ready** while online. Save edits and reload or close all site tabs before testing. The first visit needs the server. Ordinary online use requires no installation.
+Open the navigation menu on the production build, expand **Offline Reading** and select **Download Bible** for [offline Scripture](../frontend/offline/README.md), or **Enable** for startup files alone. Wait for **Ready** while online. Save edits and reload or close all site tabs before testing. The first visit needs the server. Ordinary online use requires no installation.
 
 Readiness applies to this browser profile, scheme, hostname and port. Use a trusted HTTPS address or a loopback development origin. Home Screen storage can differ. Private browsing, storage limits and eviction can prevent future launches.
 
-The worker tries the network for `/`, `/cell`, `/codex`, `/books`, `/map`, `/library` and `/plans`. After a connection failure or a two-second wait for the entry page it can show the public index at the requested URL. HTTP errors pass through. Setup and session checks share a five-second deadline. **Retry** repeats those checks. A failed account lookup pauses startup. If access is denied, **Log out** ends the session and repeats verification. Protected links keep their URL and show Cell when the account lacks access. No Bible, study data, login or pending edits are saved by this feature.
+The worker tries the network for `/`, `/cell`, `/codex`, `/books`, `/map`, `/library` and `/plans`. After a connection failure or a two-second wait for the entry page it can show the public index at the requested URL. HTTP errors pass through. Setup and session checks share a five-second deadline. **Retry** repeats those checks. A failed account lookup pauses startup. If access is denied, **Log out** ends the session and repeats verification. Protected links keep their URL and show Cell when the account lacks access. Startup files exclude Bible text, study data, login and pending edits. A verified public Bible download can open in the same reader when the server is unreachable. **Retry online** rechecks the session.
 
 ## Updates and recovery
 
@@ -16,12 +16,13 @@ The worker tries the network for `/`, `/cell`, `/codex`, `/books`, `/map`, `/lib
 
 ## Device checklist
 
-1. Use synthetic data on an isolated origin. Check normal browsing with startup off. Enable, inspect the cache for the public index, logo and entry JS/CSS only, then close every tab or quit the Home Screen app.
+1. Start without downloaded Bibles and use synthetic account data on an isolated origin. Check normal browsing with startup off. Enable, inspect the cache for the public index, logo and entry JS/CSS only, then close every tab or quit the Home Screen app.
 2. Disconnect before reopening the root and a bookmarked Cell link separately. Check the local theme, readable text, keyboard focus and Retry. Confirm no account, setup prompt, reader content or workspace writes. Repeat in portrait, landscape and split view near 1024 px.
 3. Reconnect and retry. Check the URL, correct account and position, continuous scrolling in both directions, selection, translation switching and notes. Repeat with an expired session and a different account.
 4. Interrupt an update with two tabs open. Verify the old version still works and edits survive a temporary disconnect. Test repair, disable and rollback. Record OS, browser, timings, storage and failures separately for Safari on iPhone and iPad, Home Screen and desktop browsers.
+5. Download an approved Bible and repeat the disconnected launch after quitting the browser. Check book selection, verse jumps, footnotes, continuous scrolling, device position, removal and interrupted updates.
 
-## Local verification on 24 December 2026
+## Phase 3 startup verification on 24 December 2026
 
 Base `a3aae47`, Vite entry `index-D45I0jiW.js`, worker version `e405614f`. Headless browsers on Windows build 26300 used fresh profiles, loopback HTTP and the production files in isolated `backend/public`. The Express harness used the app's security and static middleware with synthetic APIs. It closed all site tabs and stopped the listener before opening each offline tab. Other browser tabs were blank. The browser process remained open. These are single samples including tab creation, with automated polling, not physical device measurements.
 
