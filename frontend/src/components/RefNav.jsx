@@ -60,7 +60,7 @@ function ChapterPopup({ anchorRef, book, currentChapter, onSelect, onClose }) {
         </div>
       </div>
     </>,
-    anchorRef.current.closest('dialog') || document.body
+    document.body
   );
 }
 
@@ -126,7 +126,7 @@ function VersePopup({ anchorRef, book, chapter, verse, onNavigate, onClose }) {
         </div>
       </div>
     </>,
-    anchorRef.current.closest('dialog') || document.body
+    document.body
   );
 }
 
@@ -222,7 +222,7 @@ export default function RefNav({ reference, onNavigate }) {
 
       {/* Full book/chapter picker */}
       {bookPickerPos && (
-        <BookChapterPicker portal={chapterBtnRef.current?.closest('dialog')}
+        <BookChapterPicker
           x={bookPickerPos.x}
           y={bookPickerPos.y}
           onSelectChapter={(ref) => { onNavigate(ref); closeAll(); }}

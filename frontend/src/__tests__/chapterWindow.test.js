@@ -1,5 +1,4 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import * as offline from '../utils/offlineBibles.js';
 import { api } from '../api/client.js';
 import { createChapterWindow } from '../utils/chapterWindow.js';
 
@@ -8,7 +7,6 @@ afterEach(() => {
   windows.forEach(reader => reader.dispose());
   windows.length = 0;
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -55,27 +53,6 @@ it.each([
   const { keys } = open(book, chapter);
   await settle();
   expect(keys).toEqual(expected.split(' '));
-});
-
-it('allows manual retry immediately after a failed offline edge without a network fallback', async () => {
-  vi.stubGlobal('isSecureContext', true);
-  const local = vi.spyOn(offline, 'localChapter').mockImplementation(async (_, book, chapter) => {
-    if (chapter === 2) throw new Error('Storage unavailable');
-    return response(book + ' ' + chapter).verses;
-  });
-  const apiRead = vi.spyOn(api, 'getPassage');
-  const reader = createChapterWindow('BSB', { book: 'Gen', chapter: 1 }, {
-    localOnly: true, commit: () => queueMicrotask(reader.fill), fail: vi.fn(),
-  });
-  windows.push(reader);
-  reader.fill();
-  await settle();
-  expect(reader.snapshot().retries).toEqual(['Gen|2']);
-  local.mockResolvedValueOnce(response('Gen 2').verses);
-  reader.retryFailed();
-  await settle();
-  expect(reader.snapshot().slots).toContain('Gen|2');
-  expect(apiRead).not.toHaveBeenCalled();
 });
 
 it('rolls twenty chapters each way, defers visible trims and reuses evictions on reversals', async () => {

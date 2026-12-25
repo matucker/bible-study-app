@@ -21,29 +21,14 @@ export function subscribeToScriptureWarnings(listener) {
   return () => noteChange.removeEventListener('scripture-warning', listener);
 }
 
-// undefined pauses ordinary requests. null is a verified anonymous session.
-// Changing the version isolates pending linked reads when /me detects a switch.
-let account = null;
-export function setRequestSession(user) {
-  const next = user === undefined ? undefined : user?.id ?? null;
-  if (account !== next) noteVersion++;
-  account = next;
-}
-
-async function request(path, { probe, ...options } = {}) {
-  if (account === undefined && !probe && path !== '/auth/logout') throw new Error('Waiting for connection');
+async function request(path, options = {}) {
   const isFormData = options.body instanceof FormData;
   const res = await fetch(`${BASE}${path}`, {
     ...(isFormData ? {} : { headers: { 'Content-Type': 'application/json' } }),
-    ...options,
-  }).catch(error => {
-    if (!probe && !options.signal?.aborted) window.dispatchEvent(new Event('connection-lost'));
-    throw error;
+                          ...options,
   });
+  if (res.ok && ['/auth/login', '/auth/logout', '/auth/bootstrap'].includes(path)) noteVersion++;
   if (!res.ok) {
-    if (account && (res.status === 401 || res.status === 403) && !path.startsWith('/auth/')) {
-      window.dispatchEvent(new Event('session-expired'));
-    }
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error || `Request failed: ${res.status}`);
     err.status = res.status;
@@ -234,8 +219,8 @@ export const api = {
   deleteMyAccount: (password) => request('/auth/me', { method: 'DELETE', body: JSON.stringify({ password }) }),
 
   // Auth
-  bootstrapStatus: signal => request('/auth/bootstrap-status', { signal, cache: 'no-store', redirect: 'error', probe: true }),
-  me: signal => request('/auth/me', { signal, cache: 'no-store', redirect: 'error', probe: true }),
+  bootstrapStatus: () => request('/auth/bootstrap-status'),
+  me: () => request('/auth/me'),
   bootstrap: (payload) => request('/auth/bootstrap', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload) => request('/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   logout: () => request('/auth/logout', { method: 'POST' }),

@@ -10,7 +10,6 @@ import CellView from './CellView.jsx';
 import TopicGuidePane from './TopicGuidePane.jsx';
 import PlaceholderView from './PlaceholderView.jsx';
 import ReaderDiagnostics from './ReaderDiagnostics.jsx';
-import OfflineStartup from './OfflineStartup.jsx';
 import SettingsView from './SettingsView.jsx';
 import AdminView from './AdminView.jsx';
 import ScriptoriumsView from './ScriptoriumsView.jsx';
@@ -85,10 +84,7 @@ export default function AppShell({ auth }) {
   // pathParts[0] is the view key (e.g. "scriptoriums", "library");
   // pathParts[1] is the sub-param when present (username, studyId).
   const pathParts = location.pathname.split('/').filter(Boolean);
-  const allItems = NAV_GROUPS.flatMap(group => group.items);
-  const requested = allItems.find(item => item.key === pathParts[0]);
-  // Preserve the URL for login without mounting a view after access expires.
-  const activeView = requested && !isVisible(requested) ? 'cell' : pathParts[0] || 'cell';
+  const activeView = pathParts[0] || 'cell';
   const mapsOpened = useOpened(activeView === 'map');
   const locationSub = pathParts[1] ?? null;
   // /scriptoriums/:scriptoriumId/studies/:studyId[/builder]
@@ -228,11 +224,6 @@ export default function AppShell({ auth }) {
   }
 
   useEffect(() => {
-    // Load web fonts only once the server has confirmed setup.
-    const fonts = document.createElement('link');
-    fonts.rel = 'stylesheet';
-    fonts.href = 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap';
-    document.head.appendChild(fonts);
     api.getBranding().then((b) => {
       setBrandName(b.name);
       setLogoUrl(b.logoUrl || null);
@@ -263,7 +254,6 @@ export default function AppShell({ auth }) {
         try { localStorage.setItem('scriptorium-ui-font', b.uiFont); } catch {}
       }
     }).catch(() => {});
-    return () => fonts.remove();
   }, []);
 
   useEffect(() => {
@@ -304,6 +294,7 @@ export default function AppShell({ auth }) {
     .map((group) => ({ ...group, items: group.items.filter(isVisible) }))
     .filter((group) => group.items.length > 0);
 
+  const allItems = NAV_GROUPS.flatMap((g) => g.items);
   const activeItem = allItems.find((item) => item.key === activeView) || allItems[0];
 
   return (
@@ -368,7 +359,6 @@ export default function AppShell({ auth }) {
               })}
             </div>
           ))}
-          <OfflineStartup />
         </nav>
 
         <div className="p-3">

@@ -5,7 +5,7 @@ import { BIBLE_BOOKS } from '../utils/bibleBooks.js';
 
 /** Two-step browse: book list (grouped OT/NT), then a chapter-number grid.
  * Fullscreen on small screens; a fixed-position dropdown on larger ones. */
-export default function BookChapterPicker({ x, y, onSelectChapter, onClose, portal }) {
+export default function BookChapterPicker({ x, y, onSelectChapter, onClose }) {
   const [selectedBook, setSelectedBook] = useState(null);
 
   // Inline style only applies on non-mobile — on mobile we use inset-0 via
@@ -106,6 +106,6 @@ export default function BookChapterPicker({ x, y, onSelectChapter, onClose, port
         )}
       </div>
     </>,
-    portal || document.body
+    document.body
   );
 }
