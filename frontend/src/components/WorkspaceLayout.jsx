@@ -125,8 +125,11 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
 
   const activeTab = row.tabs.find((t) => t.id === row.activeTabId) || null;
 
+  // Keep editors mounted, but fetch linked study content only when visible.
+  const linkedReference = shared.inactiveLayout || (isMobile && row.id !== shared.activeMobilePaneId)
+    ? null : focusedReference;
   const paneRef = row.type === 'bible'
-    ? (activeTab?.reference ?? focusedReference)
+    ? (shared.inactiveLayout ? null : activeTab?.reference ?? focusedReference)
     : focusedReference;
 
   const [hasMaps, setHasMaps] = useState(false);
@@ -333,7 +336,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
                 <div key={tab.id} className={tab.id === row.activeTabId ? 'h-full' : 'hidden'}>
                   <CommentaryPane
                     module={tab.module}
-                    reference={focusedReference}
+                    reference={tab.id === row.activeTabId ? linkedReference : null}
                     bibleModule={defaultBibleModule}
                     onNavigate={onNavigate}
                     onStrongsClick={onStrongsClick}
@@ -416,7 +419,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="min-h-0 flex-1 overflow-hidden">
               <CrossRefPane
-                reference={focusedReference}
+                reference={linkedReference}
                 module={defaultBibleModule}
                 onVerseRefClick={onVerseRefClick}
                 onNavigate={openExternalRef}
@@ -514,7 +517,7 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
       case 'notes':
         return (
           <div className="min-h-0 flex-1 overflow-hidden">
-            <CellNotePane key={auth?.user?.id ?? 'guest'} isLoggedIn={Boolean(auth?.user)} focusedReference={focusedReference}
+            <CellNotePane key={auth?.user?.id ?? 'guest'} isLoggedIn={Boolean(auth?.user)} focusedReference={linkedReference}
               bibleModule={defaultBibleModule} onNavigate={onNavigate} />
           </div>
         );
@@ -720,6 +723,15 @@ export default function WorkspaceLayout({
   const [dragging, setDragging] = useState(null); // { colId, rowId }
   const [over, setOver] = useState(null);
   const [mobilePaneId, setMobilePaneId] = useState(null);
+  // Both layouts stay mounted. Only the current breakpoint should drive
+  // passage and map requests for the shared Bible tabs.
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const update = () => setDesktop(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const prevPaneIdsRef = useRef(null);
   const touchStartRef = useRef(null);
   const [quickNoteOpen, setQuickNoteOpen] = useState(false);
@@ -886,6 +898,8 @@ export default function WorkspaceLayout({
         // to Bible so the user sees the result immediately.
         const mobileShared = {
           ...shared,
+          inactiveLayout: desktop,
+          activeMobilePaneId,
           onNavigate: (ref) => {
             shared.onNavigate(ref);
             if (biblePaneId) setMobilePaneId(biblePaneId);
@@ -1076,7 +1090,7 @@ export default function WorkspaceLayout({
           <div className="flex min-h-0 min-w-0 flex-col overflow-hidden" style={{ flex: col.flex }}>
             <Column
               col={col}
-              shared={shared}
+              shared={{ ...shared, inactiveLayout: !desktop }}
               layoutOps={layoutOps}
               containerRef={containerRef}
               primaryBiblePaneId={primaryBiblePaneId}
