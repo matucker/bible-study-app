@@ -28,8 +28,10 @@ const scroll = ref => act(() => current().onScrollNavigate(ref));
 const jump = ref => act(() => current().onNavigate(ref));
 async function open(element = view()) {
   reader.mockClear();
-  const result = render(element);
-  await waitFor(() => expect(reader).toHaveBeenCalled());
+  // Flush module resolution and the workspace keyboard effect before sending keys.
+  let result;
+  await act(async () => { result = render(element); });
+  expect(reader).toHaveBeenCalled();
   return result;
 }
 
