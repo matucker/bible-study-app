@@ -113,7 +113,7 @@ scrolling (1B) and 4 account-scoped reading positions (6A) are complete.
 5 Server performance evaluation (2) is complete. No further cache is planned.
 6 Offline website foundation (3) and 7 local Bible downloads (4) are implemented
 and deferred. 8 Offline study resources (5A), 9 offline notes (5B) and 11 Teaching
-Mode (7) are deferred. 10 Adjustable reading line spacing (6B) is next.
+Mode (7) are deferred. 10 Adjustable reading line spacing (6B) is implemented for review.
 
 PiServer and origin/tucker-production were both at PR #29 during inspection.
 Verified origin/archive/offline-reading-v1 at a6db8fa2a58baaa577b4329f20c08de0657f1e4a
@@ -134,3 +134,25 @@ Use the native backup and release procedure above. Smoke-test both new and retur
 profiles, Tucker Notes sync and read-only indicators, themes and reader restoration.
 Roll back with the recorded release and matching lockfiles. Previously retired
 clients must opt in again to restore offline startup on the archived release.
+
+Phase 10 release notes (depends on online-only PR #30)
+------------------------------------------------------
+Settings > Reading > Reading line spacing saves through PATCH /api/auth/me.
+Compact 1.4, Normal (existing 1.625), Relaxed 1.85 and Spacious 2.1 are unitless
+multipliers for Scripture panes. Both reading layouts and parallel panes use the
+same account preference. Reflow compares computed line height and preserves the
+focused verse offset without changing tab history or requesting the chapter again.
+
+After review and separate deployment approval, verify the PiServer checkout,
+record its revision and stop writes for a consistent private database, storage,
+module and configuration backup. Rehearse on a protected copy with sync disabled.
+Use the merged fork release, npm ci in both packages, frontend npm run build,
+backend npx prisma generate and npx prisma migrate deploy before starting the new
+native service. Check migration 20261225000000_add_reading_line_spacing adds only
+User.readingLineSpacing (text, default normal). Confirm old preferences survive.
+Keep the bind address, native ARM64 SWORD fixes, service paths and maintenance
+scripts. Verify health, Vesper Dusk, tabs, scrolling, and Tucker Notes publishing,
+sync, update/delete, reference indicators and read-only views using fixtures.
+For code rollback, stop the service and restore matching prior code, dependencies,
+Prisma client and frontend build. Leave the additive column and saved values in
+place. Investigate any data issue separately before considering a backup restore.
