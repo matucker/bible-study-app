@@ -103,3 +103,34 @@ Start ScriptKata first, then Notes. Verify a disposable transfer, edit, trash,
 restore and unlink. Check search, verse markers and Passage after each step.
 To pause, unset the variable on both services and restart them. Keep the
 schema and links. Review source revisions before resuming after a restore.
+
+Reader consolidation (fork roadmap, December 2026)
+--------------------------------------------------
+These numbers supersede earlier phase labels. Keep the historical findings in
+docs/reader-and-offline-architecture.md on docs/reader-and-offline-architecture.
+1 Architecture review (old 0), 2 centralized readChapter (1A), 3 continuous
+scrolling (1B) and 4 account-scoped reading positions (6A) are complete.
+5 Server performance evaluation (2) is complete. No further cache is planned.
+6 Offline website foundation (3) and 7 local Bible downloads (4) are implemented
+and deferred. 8 Offline study resources (5A), 9 offline notes (5B) and 11 Teaching
+Mode (7) are deferred. 10 Adjustable reading line spacing (6B) is next.
+
+PiServer and origin/tucker-production were both at PR #29 during inspection.
+Verified origin/archive/offline-reading-v1 at a6db8fa2a58baaa577b4329f20c08de0657f1e4a
+(tree 33480f727e00b80cd58d55bec79653321abb3f7d) preserves #28 and #29 including
+the startup guide, BSB source and attribution, tests and lockfile. To resume,
+fetch origin, create a new worktree and branch from that archive, review its
+diff from a3aae47 and port the offline changes onto current production in a
+reviewed branch. Recheck rights, worker updates and existing IndexedDB upgrades.
+Never reset production to the archive.
+
+Online-only release retains the auth and missing-asset fixes. Existing browsers
+update /offline-worker.js on online visits. Its replacement unregisters itself,
+removes only versioned ScriptKata startup caches and leaves existing tabs alone.
+No registrations are created. Keep this file through the supported dormant-client
+return period and remove only once old installations have updated or are retired.
+Downloaded Bibles stay in IndexedDB. No schema or HTTPS requirement for this step.
+Use the native backup and release procedure above. Smoke-test both new and returning
+profiles, Tucker Notes sync and read-only indicators, themes and reader restoration.
+Roll back with the recorded release and matching lockfiles. Previously retired
+clients must opt in again to restore offline startup on the archived release.

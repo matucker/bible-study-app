@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, setRequestSession } from '../api/client.js';
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api/client.js';
 
 /**
  * Central auth state for the whole app. Two checks happen on mount, in
@@ -14,104 +14,49 @@ import { api, setRequestSession } from '../api/client.js';
 export function useAuth() {
   const [user, setUser] = useState(null);
   const [setupRequired, setSetupRequired] = useState(false);
-  const [verified, setVerified] = useState(false);
-  const [checking, setChecking] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const denied = error?.denied;
-  const pending = useRef(null);
-  const channel = useRef(null);
-  const session = useRef(0);
 
   const refresh = useCallback(async () => {
-    pending.current?.abort();
-    const check = new AbortController();
-    pending.current = check;
-    const timer = setTimeout(() => check.abort(), 5000);
-    setChecking(true);
+    setLoading(true);
+    setError(null);
     try {
-      const { setupRequired } = await api.bootstrapStatus(check.signal);
-      if (pending.current !== check) return;
-      if (typeof setupRequired !== 'boolean') throw new Error();
-      const user = setupRequired ? null : (await api.me(check.signal)).user;
-      if (user !== null && (typeof user?.id !== 'string' || !user.id)) throw new Error();
-      if (pending.current !== check) return;
-      setRequestSession(user);
-      setSetupRequired(setupRequired);
-      setUser(user);
-      setVerified(true);
-      setError(null);
-    } catch (e) {
-      if (pending.current !== check) return;
-      setRequestSession(undefined);
-      if (e.status === 401 || e.status === 403) {
-        setVerified(false);
-        setUser(null);
-        setError({ denied: true, message: e.status === 403 ? 'Access denied' : 'Session could not be verified' });
+      const status = await api.bootstrapStatus();
+      setSetupRequired(status.setupRequired);
+      if (!status.setupRequired) {
+        const me = await api.me();
+        setUser(me.user);
       } else {
-        const message = check.signal.aborted ? 'Connection timed out' : e.status ? 'Server unavailable' : 'Unable to connect';
-        setError({ message });
+        setUser(null);
       }
+    } catch (e) {
+      setError(e.message);
     } finally {
-      clearTimeout(timer);
-      if (pending.current === check) {
-        pending.current = null;
-        setChecking(false);
-      }
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    setRequestSession(undefined);
-    refresh();
-    function probe() {
-      if (!pending.current) refresh();
-    }
-    try {
-      channel.current = new BroadcastChannel('scriptkata-session');
-      channel.current.onmessage = () => {
-        session.current++;
-        setRequestSession(undefined);
-        setVerified(false);
-        refresh();
-      };
-    } catch { /* Storage restrictions must not prevent online use. */ }
-    function resume(event) {
-      if (event.persisted) probe();
-    }
-    window.addEventListener('pageshow', resume);
-    const events = ['online', 'offline', 'connection-lost', 'session-expired'];
-    events.forEach(name => window.addEventListener(name, probe));
-    return () => {
-      events.forEach(name => window.removeEventListener(name, probe));
-      window.removeEventListener('pageshow', resume);
-      session.current++;
-      channel.current?.close();
-      pending.current?.abort();
-      pending.current = null;
-      setRequestSession(null);
-    };
+    void refresh();
   }, [refresh]);
 
-  async function changeSession(action) {
-    const generation = ++session.current;
-    const result = await action();
-    if (generation !== session.current) return;
-    pending.current?.abort();
-    pending.current = null;
-    channel.current?.postMessage('changed');
-    if (denied) return refresh();
-    setRequestSession(result?.user ?? null);
-    setChecking(false);
-    setError(null);
+  async function bootstrap({ username, password }) {
+    const res = await api.bootstrap({ username, password });
+    setUser(res.user);
     setSetupRequired(false);
-    setUser(result?.user ?? null);
-    setVerified(true);
-    return result?.user;
+    return res.user;
   }
 
-  const bootstrap = credentials => changeSession(() => api.bootstrap(credentials));
-  const login = credentials => changeSession(() => api.login(credentials));
-  const logout = () => changeSession(() => api.logout());
+  async function login({ username, password }) {
+    const res = await api.login({ username, password });
+    setUser(res.user);
+    return res.user;
+  }
+
+  async function logout() {
+    await api.logout();
+    setUser(null);
+  }
 
   async function saveBibleReadingLayout(bibleReadingLayout) {
     const { user: updated } = await api.updateMyProfile({ bibleReadingLayout });
@@ -127,9 +72,5 @@ export function useAuth() {
       : current);
   }
 
-  return {
-    user, setupRequired, loading: !verified, checking, denied,
-    error: error?.message,
-    bootstrap, login, logout, refresh, saveBibleReadingLayout, saveReadingTextSize,
-  };
+  return { user, setupRequired, loading, error, bootstrap, login, logout, refresh, saveBibleReadingLayout, saveReadingTextSize };
 }
