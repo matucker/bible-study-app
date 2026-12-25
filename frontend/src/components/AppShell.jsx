@@ -462,8 +462,9 @@ export default function AppShell({ auth }) {
             onRecord={!auth.user || recordingFor === auth.user.id ? null : () => setRecordingFor(auth.user.id)}
             user={auth.user}
             onUserUpdate={auth.refresh}
-            onSaveBibleReadingLayout={auth.saveBibleReadingLayout}
-            onSaveReadingTextSize={auth.saveReadingTextSize}
+            onSaveBibleReadingLayout={value => auth.saveReadingPreference('bibleReadingLayout', value)}
+            onSaveReadingLineSpacing={value => auth.saveReadingPreference('readingLineSpacing', value)}
+            onSaveReadingTextSize={value => auth.saveReadingPreference('readingTextSize', value)}
             onOpenChangePassword={() => setShowChangePasswordModal(true)}
             defaultBibleModule={defaultBibleModule}
             onSetDefaultBibleModule={setDefaultBibleModule}
