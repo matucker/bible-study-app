@@ -156,3 +156,43 @@ sync, update/delete, reference indicators and read-only views using fixtures.
 For code rollback, stop the service and restore matching prior code, dependencies,
 Prisma client and frontend build. Leave the additive column and saved values in
 place. Investigate any data issue separately before considering a backup restore.
+
+## Optional cross-device reading position
+
+Settings → Reading Position defaults to Remember separately on each device. Choose
+Synchronize across devices while signed in to resume the last saved verse on
+another device. Reload an already open device after changing the account setting
+elsewhere. Disabling keeps the last server verse for re-enabling. Guest reading,
+translation choices, tabs, pane arrangements, history and editors stay local.
+
+The first Bible row in column order is primary. Its active tab's first translation
+drives sync. Other Bible rows, parallel columns and previews never publish their
+own scroll position. Explicit jumps that open the primary reader and intentional
+scrolling share the existing 35% verse focus anchor. Chapter-only jumps start at
+verse 1. Missing verses use the reader's usual nearby-verse fallback.
+
+The authenticated profile carries the startup verse. The local workspace also
+records the last observed revision so an unchanged server position cannot undo
+local progress after a network failure. Opening the reader or returning to a
+visible page checks for newer progress. There is no polling or live mirroring.
+Changes settle for two seconds. Leaving the workspace or hiding the page attempts
+a keepalive write. A browser may suspend before a final save completes.
+
+The first update matching the server revision wins. A stale write is discarded.
+Subsequent intentional reading can establish a new position after a fresh check.
+An idle device does not republish its workspace. Offline edits are not queued.
+Re-enabling reads the existing server position first and initializes only an
+empty record. Toggling the preference invalidates outstanding revisions.
+
+Migration 20261226000000_add_reading_sync adds four User columns. Back up and
+rehearse as above. Generate Prisma and deploy migrations before restarting the
+service. Verify existing rows default to false, revision zero, null reference
+and null timestamp. The previous release can leave the additive columns in place.
+
+Run package tests as in CI against a disposable database. For the browser smoke
+test, run tests/browser/readingSync.cjs with Playwright and all three browsers
+outside the application dependencies. Use an isolated Docker network with a
+fresh app named sksync-app on port 8088, KJV and BSB installed, and a generated
+TEST_PASSWORD for the disposable bootstrap user. Never target a real account.
+Before wider release verify scrolling both ways, sleep, resumption, reflow,
+device rotation, and conflicting activity on a physical iPad and desktop.
