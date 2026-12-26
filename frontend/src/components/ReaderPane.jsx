@@ -139,6 +139,7 @@ export default function ReaderPane({
   noScroll = false,
   onNavigate,
   onScrollNavigate,
+  readingSync,
   onStrongsClick,
   onVerseRefClick,
   refreshNonce,
@@ -535,7 +536,20 @@ export default function ReaderPane({
     let wheelScrollTop = null;
     let lastTop = container.scrollTop;
 
+    // Only an input gesture can arm a remote save. Reflow and chapter
+    // insertions can also emit native scroll events.
+    let intentional = false;
+    function startReading(event) {
+      if (event.type === 'keydown' && !['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '].includes(event.key)) return;
+      if (event.type === 'pointerdown' && event.target !== container) return;
+      intentional = true;
+      readingSync.current?.interrupt();
+      clearTimeout(endTimer);
+      endTimer = setTimeout(settle, 150);
+    }
+
     function syncVerse(ref) {
+      if (intentional) readingSync?.current?.record(ref);
       scrollEmission.current = ref;
       scrollNavigateRef.current?.(ref);
     }
@@ -622,6 +636,7 @@ export default function ReaderPane({
       const { deltaMode, deltaX, deltaY } = event;
       if (Math.abs(deltaY) <= Math.abs(deltaX)) return;
 
+      if (readingSync) startReading(event);
       const points = focusPoints();
       const line = focusLine();
       const steppedIndex = container.scrollTop === wheelScrollTop
@@ -669,6 +684,7 @@ export default function ReaderPane({
         pendingSync.current = null;
       }
       if (touching) return;
+      intentional = false;
       if (moved) chapters.current?.fill();
       moved = false;
       touchScrolling.current = false;
@@ -710,6 +726,8 @@ export default function ReaderPane({
     }
     document.addEventListener('visibilitychange', suspend, true);
     window.addEventListener('pagehide', suspend, true);
+    const inputs = readingSync ? ['touchmove', 'pointerdown', 'keydown'] : [];
+    for (const type of inputs) container.addEventListener(type, startReading, { passive: true });
     window.addEventListener('reader-mark', mark);
     container.addEventListener('touchstart', onTouchStart, { passive: true });
     container.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -721,6 +739,7 @@ export default function ReaderPane({
       touchScrolling.current = false;
       document.removeEventListener('visibilitychange', suspend, true);
       window.removeEventListener('pagehide', suspend, true);
+      for (const type of inputs) container.removeEventListener(type, startReading);
       window.removeEventListener('reader-mark', mark);
       container.removeEventListener('touchstart', onTouchStart);
       container.removeEventListener('touchend', onTouchEnd);
@@ -729,7 +748,7 @@ export default function ReaderPane({
       container.removeEventListener('wheel', onWheel);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [focusMode, secondary, scrollRoot, noScroll]);
+  }, [focusMode, secondary, scrollRoot, noScroll, readingSync]);
 
   // ── scroll position compensation after prepend / trim ───────────────────
   // Runs synchronously after commit so the correction is invisible to the user.
