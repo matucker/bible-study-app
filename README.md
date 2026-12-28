@@ -31,7 +31,7 @@ ScriptKata is a self-hosted Bible study environment: real text from the SWORD en
 - **Scriptoriums** — invite-only or public study groups with a group feed, Studies, Resources, Members management, and a Daily Devotional sidebar.
 - **Studies** — structured multi-week studies inside a Scriptorium or solo: lessons with leader notes, per-lesson completion, threaded discussion, attached resources, and AI-drafted lesson outlines.
 - **Fellows** — follow other users and send connection requests; search users by name.
-- **Admin** — module installation from CrossWire repositories, per-module visibility controls, user management, full instance branding (name, logo upload, 5-theme theming system), and a metrics dashboard.
+- **Admin** — module installation from CrossWire repositories, per-module visibility controls, user management, full instance branding (name, logo upload, seven built-in themes), and a metrics dashboard.
 - **Mobile layout** — responsive at every breakpoint; all sidebar-detail views (Books, Library, Notes, Cursus, Scriptoriums, Codex, Calendar) switch to a list → detail navigation pattern on small screens; Cursus tab labels collapse to icons on mobile.
 
 ## Stack
@@ -48,7 +48,7 @@ ScriptKata is a self-hosted Bible study environment: real text from the SWORD en
 ```bash
 cp .env.example .env
 # edit .env: set POSTGRES_PASSWORD and SESSION_SECRET,
-# plus ANTHROPIC_API_KEY if you want the AI features
+# AI keys can be configured in Admin → AI after setup
 
 docker compose up --build
 ```
@@ -154,7 +154,24 @@ The assistant and study tools live in the Passage Guide pane and the AI Companio
 - **Word Study** — click a Strong's-tagged word → takes the dictionary gloss, morphology, and every occurrence of that word across the whole Bible as context, then generates a structured study. Saved to My Word Studies with one click.
 - **Phrase Study** — select any text span → study by exact English wording or by the underlying Strong's sequence (matches the original words regardless of translation).
 
-All three require `ANTHROPIC_API_KEY` and a logged-in account.
+All three require `ANTHROPIC_API_KEY` and a logged-in account with AI access. The Study Assistant, Passage Guide, Word and Phrase Study, and lesson drafts can use your saved profile bio to personalize responses.
+
+### AI privacy
+
+When you use a personalized AI feature, ScriptKata may send your saved bio, including any beliefs and preferences you entered, to the server's configured external AI provider. The provider handles that data under its own policies. You can clear your bio in Settings to stop sending it on future requests while keeping AI features enabled. **Account → AI features → Opt out** disables AI generation for your account. Shared Codex entries and generated banners do not use your bio.
+
+Your account data export includes your saved bio, and account deletion removes it from ScriptKata. Clearing your bio does not change earlier AI replies. Data already sent to a provider is subject to that provider's retention policies.
+All three require a logged-in account with AI enabled and an active provider with a usable key and model.
+
+### AI providers
+
+Open **Admin → AI** and choose **OpenAI** or **Anthropic** under **Active Provider**. The model dropdown starts with suggested choices and loads the models available to the saved key or the key you enter. Select a model and use **Test Connection** to verify the key and model with a short generation request. Select **Save Configuration** to make the selected provider active. The other provider keeps its saved key and model. Use the password field to replace a key, or select **Remove key** to clear the saved key and disable the environment fallback for that provider.
+
+For OpenAI, use a model that supports the Responses API, text generation, and function calling for Scripture lookup. For Anthropic, use a Claude model that supports text and tool calls. Anthropic remains active by default and uses the existing environment settings. OpenAI requires an explicit model ID. ScriptKata uses the selected provider for each new request, including any Scripture lookup rounds, and surfaces provider failures directly.
+
+API usage is billed by the provider, including connection tests. The active provider receives prompts and relevant study context, which may include conversation history, attached resources, and notes available to the requesting user. OpenAI requests set `store: false`. Consult the provider’s data-handling terms for any other retention that applies to your account.
+
+Keys entered in Admin are encrypted in the existing database settings table. Keep the credential secret stable across restarts and back it up separately from the database. If you change the secret, replace saved keys through Admin. This feature uses the existing Prisma schema and adds no migration. Continue to run `prisma migrate deploy` as part of a normal upgrade.
 
 ## Books
 
@@ -176,6 +193,8 @@ The **Cursus** view combines a **Calendar** and a **Reading Plan** tab.
 **Calendar tab** — a full-screen monthly calendar. Each day can carry multiple event layers (liturgical season, feast days, civil holidays, custom reading plans). Layers are toggled in a collapsible sidebar. Month/year navigation, country/subdivision pickers for civil holidays. On mobile the sidebar collapses behind a toggle button so the calendar fills the screen.
 
 **Reading Plan tab** — day-by-day schedules of Bible passages. Clicking a day's passage link opens it in the Cell. Completion is tracked per day and shown with a progress ring. Admins create and manage plans in **Admin → Reading Plans**.
+
+**Chronological Bible in One Year** covers all 1,189 chapters in 365 days. It keeps chapters intact, so parallel narratives can overlap and the placement of undated passages is approximate.
 
 ## Scriptoriums
 
@@ -249,7 +268,7 @@ Admins upload reference PDFs; all users can browse and search. Extracted text (c
 - **Daily Devotional** — select which installed Daily module shows in the Scriptorium sidebar
 - **Reading Plans** — create and manage reading schedules
 - **Users** — create and list user accounts
-- **Branding** — set the instance display name and site URL; upload a custom logo; choose from six built-in colour themes (Classic, Ember, Vesper, Aegean, Codex, Gruvbox); install custom themes from JSON; select display and UI fonts
+- **Branding** — set the instance display name and site URL; upload a custom logo; choose from seven built-in colour themes (Classic, Ember, Vesper, Vesper Dusk, Aegean, Codex, Gruvbox); install custom themes from JSON; select display and UI fonts
 - **Metrics** — DB health and usage counts
 
 ## Auth model
@@ -267,8 +286,11 @@ Admins upload reference PDFs; all users can browse and search. Extracted text (c
 |---|---|---|
 | `POSTGRES_PASSWORD` | — | Required |
 | `SESSION_SECRET` | — | Required; generate with `openssl rand -hex 32` |
-| `ANTHROPIC_API_KEY` | — | Required for AI features |
-| `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | |
+| `ANTHROPIC_API_KEY` | — | Optional Anthropic key when no key is saved through Admin |
+| `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Default Anthropic model ID |
+| `OPENAI_API_KEY` | — | Optional OpenAI key when no key is saved through Admin |
+| `OPENAI_MODEL` | — | Default OpenAI Responses API model ID |
+| `AI_CREDENTIAL_SECRET` | `SESSION_SECRET` | Stable secret used to encrypt AI keys saved in Admin |
 | `SWORD_MODULES_PATH` | `/data/sword-modules` | |
 | `PDF_STORAGE_PATH` | `/data/pdfs` | |
 | `MD_MODULES_PATH` | `/data/md-modules` | |
@@ -325,7 +347,7 @@ biblicaopenbiblemaps/  git submodule — Biblica Open Bible Maps PNG assets
 
 Dark ink/parchment palette with a brass accent for primary actions and a verdigris accent for cross-references and annotations. Source Serif 4 for display text, IBM Plex Sans for UI, IBM Plex Mono for module codes and references. Responsive at the `lg` Tailwind breakpoint (1024px).
 
-**Theming** is implemented via CSS custom properties on the `<html>` element (`[data-theme="..."]`). Tailwind colors are defined as `rgb(var(--color-NAME) / <alpha-value>)` to preserve opacity-modifier support. The active theme is stored in `localStorage` and applied synchronously in `main.jsx` before React hydrates, eliminating flash-of-wrong-theme. Six themes ship out of the box. Custom themes can be installed from Admin → Branding by pasting a JSON object — see `example-theme.json` in the repo root for the full format:
+**Theming** is implemented via CSS custom properties on the `<html>` element (`[data-theme="..."]`). Tailwind colors are defined as `rgb(var(--color-NAME) / <alpha-value>)` to preserve opacity-modifier support. The active theme is stored in `localStorage` and applied synchronously in `main.jsx` before React hydrates, eliminating flash-of-wrong-theme. Seven themes ship out of the box. Vesper Dusk keeps Vesper’s amber interface and darkens the reading surface. Custom themes can be installed from Admin → Branding by pasting a JSON object — see `example-theme.json` in the repo root for the full format:
 
 ```json
 {

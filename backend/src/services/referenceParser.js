@@ -1,4 +1,5 @@
 import pkg from 'bible-passage-reference-parser/cjs/en_bcv_parser.js';
+import { parseExplicitScripture as parseCitation } from './explicitScripture.mjs';
 
 const { bcv_parser } = pkg;
 
@@ -17,6 +18,13 @@ bcv.set_options({
   book_alone_strategy: 'full', // bare book name ("Psalms") -> the whole book
 });
 
+const bookOrder = bcv.translation_info().order;
+
+export function osisVerseOrder(point) {
+  const [book, chapter, verse] = point.split('.');
+  return bookOrder[book] * 1_000_000 + Number(chapter) * 1000 + Number(verse);
+}
+
 /**
  * Converts a human-typed reference into a verse-precise OSIS string.
  * Supports single verses, ranges, whole chapters, whole books, and
@@ -26,6 +34,10 @@ bcv.set_options({
 export function toOsis(humanReference) {
   const osis = bcv.parse(humanReference).osis();
   return osis || null;
+}
+
+export function parseExplicitScripture(reference) {
+  return parseCitation(bcv, reference);
 }
 
 /**
@@ -56,6 +68,8 @@ const detectionBcv = new bcv_parser();
 detectionBcv.set_options({
   osis_compaction_strategy: 'bcv',
   book_alone_strategy: 'ignore',
+  // Keep adjacent citations independently addressable in running text.
+  consecutive_combination_strategy: 'separate',
 });
 
 /**

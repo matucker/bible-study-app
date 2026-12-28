@@ -3,6 +3,7 @@ import multer from 'multer';
 import {
   savePersonalEntry,
   getPersonalCommentaryEntry,
+  listMatchingPersonalCommentary,
   upsertPersonalCommentaryEntry,
   listPersonalCommentaryEntryRefs,
   listAllPersonalCommentaryEntries,
@@ -10,6 +11,7 @@ import {
   importPersonalCommentaryFromMarkdown,
 } from '../services/personalModuleService.js';
 import { requireLogin } from '../middleware/auth.js';
+import { withScriptureWarnings } from '../services/markdownScripture.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } });
 
@@ -66,8 +68,7 @@ personalModulesRouter.post('/import', upload.single('file'), async (req, res, ne
   try {
     if (!req.file) return res.status(400).json({ error: 'No file provided' });
     const markdown = req.file.buffer.toString('utf8');
-    const imported = await importPersonalCommentaryFromMarkdown(markdown, req.user.id);
-    res.json({ imported });
+    res.json(await importPersonalCommentaryFromMarkdown(markdown, req.user.id));
   } catch (err) {
     next(err);
   }
@@ -87,6 +88,17 @@ personalModulesRouter.get('/commentary-refs', async (req, res, next) => {
   }
 });
 
+// Read-only lookup includes overlapping passages.
+personalModulesRouter.get('/commentary-matches', async (req, res, next) => {
+  try {
+    const reference = req.query.reference;
+    if (typeof reference !== 'string' || !reference.trim() || reference.length > 200)
+      return res.status(400).json({ error: 'Valid reference required' });
+    res.set('Cache-Control', 'no-store');
+    res.json(await listMatchingPersonalCommentary(reference, req.user.id));
+  } catch (err) { next(err); }
+});
+
 // GET /api/personal-modules/commentary-entry?reference=John 3:16
 // Returns the existing "My Studies" entry for this reference, or 204 if none.
 personalModulesRouter.get('/commentary-entry', async (req, res, next) => {
@@ -95,7 +107,7 @@ personalModulesRouter.get('/commentary-entry', async (req, res, next) => {
     if (!reference) return res.status(400).json({ error: 'reference is required' });
     const entry = await getPersonalCommentaryEntry(reference, req.user.id);
     if (!entry) return res.status(204).end();
-    res.json(entry);
+    res.json(withScriptureWarnings(entry));
   } catch (err) {
     next(err);
   }
@@ -113,7 +125,7 @@ personalModulesRouter.put('/commentary-entry', async (req, res, next) => {
       bodyMd,
       userId: req.user.id,
     });
-    res.json(entry);
+    res.json(withScriptureWarnings(entry));
   } catch (err) {
     next(err);
   }

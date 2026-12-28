@@ -19,7 +19,8 @@ import CursusView from './CursusView.jsx';
 import LoginModal from './LoginModal.jsx';
 import ChangePasswordModal from './ChangePasswordModal.jsx';
 import UserMenu from './UserMenu.jsx';
-import { api } from '../api/client.js';
+import { api, subscribeToScriptureWarnings } from '../api/client.js';
+import { ScriptureNavigationContext } from './ScriptureNavigationContext.js';
 import { applyFont, applyCustomThemeColors, clearCustomThemeColors } from '../utils/themes.js';
 
 const NAV_GROUPS = [
@@ -55,7 +56,24 @@ const NAV_GROUPS = [
   },
 ];
 
+// Avoid fetching the map gallery and Quick Bible on reader startup.
+// Once opened, keep each mounted so its selection and scroll position survive.
+function useOpened(open) {
+  const [opened, setOpened] = useState(open);
+  useEffect(() => {
+    if (open) setOpened(true);
+  }, [open]);
+  return open || opened;
+}
+
 export default function AppShell({ auth }) {
+  const readingTextSize = auth.user?.readingTextSize ?? 100;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--reading-text-scale', String(readingTextSize / 100));
+    return () => root.style.removeProperty('--reading-text-scale');
+  }, [readingTextSize]);
+
   const location = useLocation();
   const routerNavigate = useNavigate();
 
@@ -64,6 +82,7 @@ export default function AppShell({ auth }) {
   // pathParts[1] is the sub-param when present (username, studyId).
   const pathParts = location.pathname.split('/').filter(Boolean);
   const activeView = pathParts[0] || 'cell';
+  const mapsOpened = useOpened(activeView === 'map');
   const locationSub = pathParts[1] ?? null;
   // /scriptoriums/:scriptoriumId/studies/:studyId[/builder]
   const urlScriptoriumId = activeView === 'scriptoriums' ? locationSub : null;
@@ -72,9 +91,12 @@ export default function AppShell({ auth }) {
 
   const lastScriptoriumPath = useRef(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [scriptureWarnings, setScriptureWarnings] = useState([]);
+  useEffect(() => subscribeToScriptureWarnings((event) => setScriptureWarnings(event.detail)), []);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [biblePanelOpen, setBiblePanelOpen] = useState(false);
+  const biblePanelMounted = useOpened(biblePanelOpen);
   const [pendingBiblePanel, setPendingBiblePanel] = useState(null);
   const [currentBibleRef, setCurrentBibleRef] = useState(null);
   // 'ScriptKata' as the initial value matches the backend's own
@@ -169,12 +191,12 @@ export default function AppShell({ auth }) {
   }
 
   function openBiblePanel(reference, module) {
-    setPendingBiblePanel({ reference, module: module || null, nonce: Date.now() });
+    setPendingBiblePanel({ reference, module: module || null, userId: auth.user?.id, nonce: Date.now() });
     setBiblePanelOpen(true);
   }
 
   function openInPassages(module, reference) {
-    setPendingBibleOpen({ module, reference, nonce: Date.now() });
+    setPendingBibleOpen({ module, reference, userId: auth.user?.id, nonce: Date.now() });
     navigate('cell');
   }
 
@@ -273,7 +295,18 @@ export default function AppShell({ auth }) {
   const activeItem = allItems.find((item) => item.key === activeView) || allItems[0];
 
   return (
+    <ScriptureNavigationContext.Provider value={{
+      bibleModule: defaultBibleModule,
+      onNavigate: openBiblePanel,
+      onOpenInCell: (reference) => openInPassages(null, reference),
+    }}>
     <div className="flex min-h-0 bg-ink text-parchment" style={{ height: '100dvh' }}>
+      {auth.user && scriptureWarnings.length > 0 && (
+        <div role="status" className="fixed inset-x-3 top-3 z-[100] mx-auto flex max-w-md items-start gap-3 rounded border border-brass bg-ink p-3 text-sm shadow">
+          <p className="min-w-0 flex-1 break-words">Note saved. Unrecognized Scripture tags · {scriptureWarnings.join(', ')}</p>
+          <button type="button" onClick={() => setScriptureWarnings([])}>Dismiss</button>
+        </div>
+      )}
       {/* Mobile backdrop */}
       {drawerOpen && (
         <div
@@ -393,9 +426,10 @@ export default function AppShell({ auth }) {
             one level up, to the whole reading session. */}
         <div className={activeView === 'cell' ? 'h-full' : 'hidden'}>
           <CellView
+            visible={activeView === 'cell'}
             auth={auth}
             onNavigateToLibrary={() => navigate('library')}
-            pendingBibleOpen={pendingBibleOpen}
+            pendingBibleOpen={pendingBibleOpen?.userId === auth.user?.id ? pendingBibleOpen : null}
             onBibleOpenConsumed={() => setPendingBibleOpen(null)}
             defaultBibleModule={defaultBibleModule}
             defaultCommentaryModule={defaultCommentaryModule}
@@ -423,6 +457,10 @@ export default function AppShell({ auth }) {
           <SettingsView
             user={auth.user}
             onUserUpdate={auth.refresh}
+            onSaveBibleReadingLayout={value => auth.saveReadingPreference('bibleReadingLayout', value)}
+            onSaveReadingLineSpacing={value => auth.saveReadingPreference('readingLineSpacing', value)}
+            onSaveReadingSync={value => auth.saveReadingPreference('syncReadingPosition', value)}
+            onSaveReadingTextSize={value => auth.saveReadingPreference('readingTextSize', value)}
             onOpenChangePassword={() => setShowChangePasswordModal(true)}
             defaultBibleModule={defaultBibleModule}
             onSetDefaultBibleModule={setDefaultBibleModule}
@@ -485,7 +523,7 @@ export default function AppShell({ auth }) {
           />
         </div>
         <div className={activeView === 'map' ? 'h-full' : 'hidden'}>
-          <BiblicaMapsView />
+          {mapsOpened && <BiblicaMapsView />}
         </div>
         {activeView !== 'cell' &&
           activeView !== 'codex' &&
@@ -503,14 +541,16 @@ export default function AppShell({ auth }) {
       </main>
       </div>
 
-      <BiblePanel
+      {biblePanelMounted && <BiblePanel
+        key={auth.user?.id ?? 'guest'}
+        isLoggedIn={Boolean(auth.user)}
         open={biblePanelOpen}
         onClose={() => setBiblePanelOpen(false)}
-        pendingOpen={pendingBiblePanel}
+        pendingOpen={pendingBiblePanel?.userId === auth.user?.id ? pendingBiblePanel : null}
         onPendingConsumed={() => setPendingBiblePanel(null)}
         defaultBibleModule={defaultBibleModule}
         onReferenceChange={setCurrentBibleRef}
-      />
+      />}
       <BookPanel
         open={bookPanelOpen}
         onClose={() => setBookPanelOpen(false)}
@@ -533,5 +573,6 @@ export default function AppShell({ auth }) {
       {showLoginModal && <LoginModal onClose={() => setShowLoginModal(false)} onLogin={auth.login} />}
       {showChangePasswordModal && <ChangePasswordModal onClose={() => setShowChangePasswordModal(false)} />}
     </div>
+    </ScriptureNavigationContext.Provider>
   );
 }

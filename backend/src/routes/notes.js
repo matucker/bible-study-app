@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { prisma } from '../db/prisma.js';
 import { requireLogin } from '../middleware/auth.js';
+import { findScriptureNotes } from '../services/scriptureNoteService.js';
+import { withScriptureWarnings } from '../services/markdownScripture.js';
 
 export const notesRouter = Router();
 
@@ -10,6 +12,21 @@ export const notesRouter = Router();
 // filtering every query by it); for now this only gates *who* can use
 // these features at all, not which user's data they see.
 notesRouter.use(requireLogin);
+
+notesRouter.get('/scripture', async (req, res, next) => {
+  try {
+    const { reference, details } = req.query;
+    // The indicator lookup is bounded to one chapter and the popup to one verse.
+    if (typeof reference !== 'string' || !reference.trim() || reference.length > 500 ||
+        (details !== 'true' && !/^[\p{L}\d .]+ \d+(?::\d+)?$/u.test(reference))) {
+      return res.status(400).json({ error: 'A chapter or verse reference is required' });
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await findScriptureNotes(req.user.id, reference, details === 'true' || reference.includes(':')));
+  } catch (err) {
+    next(err);
+  }
+});
 
 // GET /api/notes?reference=John.3.16       -> notes anchored to that passage
 // GET /api/notes?q=grace                   -> search title/body across ALL notes
@@ -43,7 +60,7 @@ notesRouter.post('/', async (req, res, next) => {
     const isHighlight = Array.isArray(tags) && (tags.includes('book-highlight') || tags.includes('pdf-highlight'));
     if (!isHighlight && !body) return res.status(400).json({ error: 'body is required' });
     res.status(201).json(
-      await prisma.note.create({
+      withScriptureWarnings(await prisma.note.create({
         data: {
           userId: req.user.id,
           title: title || null,
@@ -54,7 +71,7 @@ notesRouter.post('/', async (req, res, next) => {
           tags,
           fromAssistant,
         },
-      })
+      }))
     );
   } catch (err) {
     next(err);
@@ -69,6 +86,23 @@ notesRouter.get('/highlights', async (req, res, next) => {
     if (req.query.reference) where.reference = req.query.reference;
     else if (req.query.prefix) where.reference = { startsWith: req.query.prefix };
     res.json(await prisma.highlight.findMany({ where }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+notesRouter.patch('/highlights/:id', async (req, res, next) => {
+  try {
+    const { color } = req.body;
+    if (!['yellow', 'blue', 'green', 'pink', 'purple'].includes(color)) {
+      return res.status(400).json({ error: 'Invalid highlight color' });
+    }
+    const { count } = await prisma.highlight.updateMany({
+      where: { id: req.params.id, userId: req.user.id },
+      data: { color },
+    });
+    if (!count) return res.status(404).json({ error: 'Not found' });
+    res.status(204).end();
   } catch (err) {
     next(err);
   }
@@ -176,7 +210,7 @@ notesRouter.put('/:id', async (req, res, next) => {
     if (reference !== undefined) data.reference = reference;
     if (module !== undefined) data.module = module;
     if (quote !== undefined) data.quote = quote;
-    res.json(await prisma.note.update({ where: { id: req.params.id }, data }));
+    res.json(withScriptureWarnings(await prisma.note.update({ where: { id: req.params.id }, data })));
   } catch (err) {
     next(err);
   }

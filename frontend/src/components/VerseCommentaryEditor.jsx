@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import RichContent from './RichContent.jsx';
 import { api } from '../api/client.js';
 
-export default function VerseCommentaryEditor({ reference, x, y, onClose, onSaved, initialQuote }) {
+export default function VerseCommentaryEditor({ reference, x, y, onClose, onSaved, initialQuote, bibleModule, onNavigate }) {
   const [tab, setTab] = useState('write');
   const [title, setTitle] = useState(`Note on ${reference}`);
   const [body, setBody] = useState('');
@@ -12,24 +11,42 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [matches, setMatches] = useState([]);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
-    api.getCommentaryEntry(reference)
-      .then((entry) => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setLoadFailed(false);
+    setError(null);
+    setMatches([]);
+    setEntryId(null);
+    setTitle(`Note on ${reference}`);
+    setBody('');
+    setTab('write');
+    Promise.all([api.getCommentaryMatches(reference, signal, true), api.getCommentaryEntry(reference, signal, true)])
+      .then(([rows, entry]) => {
+        if (signal.aborted) return;
+        setMatches(rows);
         if (entry) {
           setEntryId(entry.id);
-          setTitle(entry.title);
+          setTitle(entry.title || `Note on ${reference}`);
           setBody(entry.bodyMd || '');
         } else if (initialQuote) {
           setBody(`> "${initialQuote}"\n\n`);
         }
+        if (rows.length && !initialQuote) setTab('read');
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [reference]);
+      .catch(e => {
+        if (!signal.aborted) { setLoadFailed(true); setError(e.message || 'Unable to load notes'); }
+      })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [reference, initialQuote]);
 
   async function save() {
-    if (!body.trim()) return;
+    if (loading || loadFailed || saving || tab === 'read' || !body.trim()) return;
     setSaving(true);
     setError(null);
     try {
@@ -50,15 +67,15 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
   }
 
   const style = {
-    left: Math.min(x, window.innerWidth - 520),
-    top: Math.min(y, window.innerHeight - 420),
+    left: Math.max(8, Math.min(x, window.innerWidth - 520)),
+    top: Math.max(8, Math.min(y, window.innerHeight - 420)),
   };
 
   return createPortal(
     <>
       <div className="fixed inset-0 z-30" onClick={onClose} />
       <div
-        className="fixed z-40 flex w-[500px] flex-col rounded-lg border border-rule bg-panel shadow-2xl"
+        className="fixed z-40 flex w-[500px] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] flex-col overflow-hidden rounded-lg border border-rule bg-panel shadow-2xl"
         style={style}
         onClick={(e) => e.stopPropagation()}
       >
@@ -75,18 +92,18 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
         </div>
 
         {/* Title */}
-        <div className="shrink-0 border-b border-rule px-3 py-1.5">
+        {tab !== 'read' && <div className="shrink-0 border-b border-rule px-3 py-1.5">
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="w-full bg-transparent text-sm font-medium text-parchment placeholder:text-muted focus:outline-none"
             placeholder="Title…"
           />
-        </div>
+        </div>}
 
         {/* Tab bar */}
         <div className="flex shrink-0 border-b border-rule">
-          {['write', 'preview'].map((t) => (
+          {(matches.length ? ['read', 'write', 'preview'] : ['write', 'preview']).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -96,16 +113,28 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
                   : 'text-muted hover:text-parchment'
               }`}
             >
-              {t}
+              {t === 'read' ? 'Notes' : t === 'write' && matches.length ? (entryId ? 'Edit verse note' : 'New verse note') : t}
             </button>
           ))}
           <span className="ml-auto px-3 py-1.5 text-micro text-muted/50">Markdown</span>
         </div>
 
         {/* Editor / Preview */}
-        <div className="h-52 min-h-0">
+        <div className="h-64 min-h-0 overflow-y-auto">
           {loading ? (
             <p className="px-3 py-3 text-xs text-muted">Loading…</p>
+          ) : loadFailed ? (
+            <p className="px-3 py-3 text-xs text-red-400">Unable to load notes. Close and try again.</p>
+          ) : tab === 'read' ? (
+            <div className="space-y-3 px-3 py-3 text-sm text-parchment">
+              {matches.map(note => (
+                <div key={note.id} className="border-b border-rule pb-3 last:border-b-0">
+                  <p className="font-medium text-parchment">{note.title || note.reference}</p>
+                  <p className="mb-1 font-mono text-xs text-verdigris">{note.reference}</p>
+                  <RichContent tagsOnly bibleModule={bibleModule} onVerseClick={onNavigate} className="text-parchment">{note.body}</RichContent>
+                </div>
+              ))}
+            </div>
           ) : tab === 'write' ? (
             <textarea
               autoFocus
@@ -118,7 +147,7 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
           ) : (
             <div className="markdown-body markdown-body-page h-full overflow-y-auto px-3 py-2 text-sm text-pageText">
               {body.trim() ? (
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+                <RichContent bibleModule={bibleModule} onVerseClick={onNavigate}>{body}</RichContent>
               ) : (
                 <p className="italic text-muted/60">Nothing to preview yet.</p>
               )}
@@ -135,15 +164,15 @@ export default function VerseCommentaryEditor({ reference, x, y, onClose, onSave
           )}
           <div className="ml-auto flex gap-2">
             <button onClick={onClose} className="text-xs text-muted hover:text-parchment">
-              cancel
+              {tab === 'read' ? 'Close' : 'cancel'}
             </button>
-            <button
+            {tab !== 'read' && <button
               onClick={save}
-              disabled={saving || !body.trim()}
+              disabled={loading || loadFailed || saving || !body.trim()}
               className="rounded bg-brass/90 px-3 py-1 text-xs font-medium text-ink hover:bg-brass disabled:opacity-50"
             >
               {saving ? 'saving…' : entryId ? 'update' : 'save'}
-            </button>
+            </button>}
           </div>
         </div>
       </div>

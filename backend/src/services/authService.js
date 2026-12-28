@@ -85,7 +85,7 @@ export async function bootstrapAdmin({ username, password }) {
       await tx.appSetting.create({ data: { key: 'bootstrap_completed', value: 'true' } });
       return tx.user.create({
         data: { username: username.trim(), passwordHash, role: 'admin' },
-        select: { id: true, username: true, role: true, createdAt: true },
+        select: { id: true, username: true, role: true, createdAt: true, readingLineSpacing: true, syncReadingPosition: true, bibleReadingLayout: true },
       });
     });
   } catch (err) {
@@ -160,6 +160,16 @@ export async function createUser({ username, password, role = 'user' }) {
     throw err;
   }
 
+  const maxUsers = parseInt(process.env.MAX_USERS ?? '0', 10);
+  if (maxUsers > 0) {
+    const count = await prisma.user.count();
+    if (count >= maxUsers) {
+      const err = new Error(`This instance is limited to ${maxUsers} user${maxUsers === 1 ? '' : 's'}.`);
+      err.status = 403;
+      throw err;
+    }
+  }
+
   const passwordHash = await hashPassword(password);
   try {
     return await prisma.user.create({
@@ -192,13 +202,18 @@ export async function verifyLogin({ username, password }) {
   }
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-  return { id: user.id, username: user.username, role: user.role };
+  return {
+    id: user.id, username: user.username, role: user.role,
+    readingTextSize: user.readingTextSize, readingLineSpacing: user.readingLineSpacing,
+    bibleReadingLayout: user.bibleReadingLayout, syncReadingPosition: user.syncReadingPosition,
+    ...(user.syncReadingPosition && { readingReference: user.readingReference, readingRevision: user.readingRevision }),
+  };
 }
 
 const MAX_DISPLAY_NAME_LENGTH = 50;
-const MAX_BIO_LENGTH = 300;
+const MAX_BIO_LENGTH = 1000;
 
-export async function updateProfile({ userId, displayName, bio, aiOptOut }) {
+export async function updateProfile({ userId, displayName, bio, aiOptOut, readingTextSize, readingLineSpacing, syncReadingPosition, bibleReadingLayout }) {
   const data = {};
   if (displayName !== undefined) {
     const trimmed = displayName?.trim() || null;
@@ -210,21 +225,57 @@ export async function updateProfile({ userId, displayName, bio, aiOptOut }) {
     data.displayName = trimmed;
   }
   if (bio !== undefined) {
-    const trimmed = bio?.trim() || null;
-    if (trimmed && trimmed.length > MAX_BIO_LENGTH) {
+    if (bio !== null && typeof bio !== 'string') {
+      const err = new Error('Bio must be text.');
+      err.status = 400;
+      throw err;
+    }
+    if (bio?.length > MAX_BIO_LENGTH) {
       const err = new Error(`Bio must be ${MAX_BIO_LENGTH} characters or fewer.`);
       err.status = 400;
       throw err;
     }
-    data.bio = trimmed;
+    data.bio = bio?.trim() || null;
+  }
+  if (syncReadingPosition !== undefined) {
+    if (typeof syncReadingPosition !== 'boolean') {
+      throw Object.assign(new Error('Invalid reading position preference.'), { status: 400 });
+    }
+    data.syncReadingPosition = syncReadingPosition;
+    // Invalidate requests from an earlier opt-in, even after re-enabling.
+    data.readingRevision = { increment: 1 };
+  }
+  if (readingLineSpacing !== undefined) {
+    if (!['compact', 'normal', 'relaxed', 'spacious'].includes(readingLineSpacing)) {
+      const err = new Error('Invalid reading line spacing.');
+      err.status = 400;
+      throw err;
+    }
+    data.readingLineSpacing = readingLineSpacing;
+  }
+  if (bibleReadingLayout !== undefined) {
+    if (bibleReadingLayout !== 'paragraph' && bibleReadingLayout !== 'verse-by-verse') {
+      const err = new Error('Bible reading layout must be paragraph or verse-by-verse.');
+      err.status = 400;
+      throw err;
+    }
+    data.bibleReadingLayout = bibleReadingLayout;
   }
   if (aiOptOut !== undefined) {
     data.aiOptOut = Boolean(aiOptOut);
   }
+  if (readingTextSize !== undefined) {
+    if (!Number.isInteger(readingTextSize) || readingTextSize < 80 || readingTextSize > 150 || readingTextSize % 5 !== 0) {
+      const err = new Error('Reading text size must be 80–150 in steps of 5.');
+      err.status = 400;
+      throw err;
+    }
+    data.readingTextSize = readingTextSize;
+  }
   return prisma.user.update({
     where: { id: userId },
     data,
-    select: { id: true, username: true, role: true, displayName: true, bio: true, aiOptOut: true },
+    select: { id: true, username: true, role: true, displayName: true, bio: true, aiOptOut: true, readingTextSize: true, readingLineSpacing: true, syncReadingPosition: true, bibleReadingLayout: true },
   });
 }
 

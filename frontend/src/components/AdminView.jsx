@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import AiConfigurationTab from './AiConfigurationTab.jsx';
 import { X } from 'lucide-react';
 import { api } from '../api/client.js';
 import { FONTS, applyFont, applyCustomThemeColors, clearCustomThemeColors } from '../utils/themes.js';
 
-const TABS = ['Users', 'Modules', 'Posts', 'Media', 'Metrics', 'Branding', 'Devotionals', 'Reading Plans', 'Codex'];
+const TABS = ['Users', 'Modules', 'Posts', 'Media', 'Metrics', 'Branding', 'Devotionals', 'Reading Plans', 'Codex', 'AI'];
 const MODULE_TYPES = ['BIBLE', 'COMMENTARY', 'DICT', 'BOOK'];
 
 function formatBytes(bytes) {
@@ -45,6 +46,7 @@ export default function AdminView() {
         {tab === 'Devotionals' && <DevotionalsTab />}
         {tab === 'Reading Plans' && <ReadingPlansTab />}
         {tab === 'Codex' && <CodexTab />}
+        {tab === 'AI' && <AiConfigurationTab />}
       </div>
     </div>
   );
@@ -871,6 +873,7 @@ const BUILT_IN_THEMES = [
   { id: 'classic', label: 'Classic', bg: '#0D1B29', accent: '#E8A441', desc: 'Dark navy & gold' },
   { id: 'ember',   label: 'Ember',   bg: '#15171C', accent: '#C23B22', desc: 'Dark ink & seal red' },
   { id: 'vesper',  label: 'Vesper',  bg: '#140D07', accent: '#D49D3C', desc: 'Warm sepia & amber' },
+  { id: 'vesper-dusk', label: 'Vesper Dusk', bg: '#140D07', accent: '#E1DAC7', desc: 'Amber & deeper parchment' },
   { id: 'aegean',  label: 'Aegean',  bg: '#081424', accent: '#38B2AC', desc: 'Deep ocean & teal' },
   { id: 'codex',   label: 'Codex',   bg: '#0D0D12', accent: '#C0392B', desc: 'Charcoal & crimson' },
   { id: 'gruvbox', label: 'Gruvbox', bg: '#1d2021', accent: '#fabd2f', desc: 'Earthy dark & yellow' },
@@ -1104,7 +1107,8 @@ function BrandingTab() {
 
         {/* Built-in themes */}
         <div className={`grid gap-2 grid-cols-3 sm:grid-cols-6`}>
-          {BUILT_IN_THEMES.map((t) => (
+          {/* A previously installed custom theme keeps precedence until removed. */}
+          {BUILT_IN_THEMES.filter((t) => !customThemes.some((c) => c.id === t.id)).map((t) => (
             <button
               key={t.id}
               type="button"
