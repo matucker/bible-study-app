@@ -7,7 +7,7 @@ Distributed under the original GNU GPL v3 license.
 https://github.com/GSSparks/bible-study-app
 
 ## Branch strategy
-- main: Historical fork branch; not used for deployment. Track the original developer through upstream/main directly.
+- main: Upstream history plus the original fork record. Deploy only tucker-production.
 - tucker-production: Tested customized production code.
 - update/*: Upstream integration and testing.
 
@@ -196,3 +196,24 @@ fresh app named sksync-app on port 8088, KJV and BSB installed, and a generated
 TEST_PASSWORD for the disposable bootstrap user. Never target a real account.
 Before wider release verify scrolling both ways, sleep, resumption, reflow,
 device rotation, and conflicting activity on a physical iPad and desktop.
+
+## December 28 synchronization through cb3486c
+
+Base 70b9755 already includes the native catalog fix, Tucker-aware revision
+checks, linked reads, reading preferences and verse sync. Keep its managed
+note filters, source grouping and private socket. Use upstream #73 for the
+reader, suspension handling and listener cleanup. The diagnostic UI is retired.
+The worker retirement file still serves returning clients.
+
+The 52 migrations and both lockfiles are unchanged. Verify checksums and
+migration status before startup. The built-in chronological plan seeds once
+on startup. Verify 365 days, Psalm 119 after 1 Kings 2 and James after Acts 14.
+Keep any existing vesper-dusk custom record. It takes precedence in Admin.
+
+Run tests/browser/readingSync.cjs with TEST_BASE_URL pointing at the disposable
+app and TEST_PASSWORD set only for its synthetic admin. The host is configurable.
+Before native rollout retain a private dump, storage snapshot, service settings,
+old public tree, dependencies and commit. Fast-forward only to the reviewed
+tree. Install a validated staged build with scripts/deploy-frontend.py.
+For rollback stop the service, restore the saved release and public tree,
+then restart and verify health. Leave user writes and plan progress intact.

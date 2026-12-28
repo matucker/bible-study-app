@@ -4,7 +4,7 @@ const { chromium, firefox, webkit, request } = require('playwright');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 
-const baseURL = 'http://sksync-app:8088';
+const baseURL = process.env.TEST_BASE_URL;
 const endpoint = '/api/auth/me/reading-position';
 const login = { username: 'readerqa', password: process.env.TEST_PASSWORD };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -78,8 +78,10 @@ async function run(engine, admin) {
     for (const ref of ['Luke 24:52', 'Luke 24:53', 'John 1:1']) await desk.scroll(ref);
     await desk.saved('John 1:1');
     assert.deepEqual(desk.calls, ['PUT']);
-    await pad.context.request.patch('/api/auth/me', { data: { bibleReadingLayout: 'verse-by-verse', readingLineSpacing: 'spacious', readingTextSize: 115 } });
+    const preferences = await pad.context.request.patch('/api/auth/me', { data: { bibleReadingLayout: 'verse-by-verse', readingTextSize: 115, readingLineSpacing: 'spacious' } });
+    assert.ok(preferences.ok());
     await pad.open('John 1:1');
+    assert.equal(await pad.page.locator('[data-line-spacing="spacious"]:visible').count(), 1);
     assert.deepEqual(pad.calls, []);
     assert.equal(await pad.page.evaluate(k => JSON.parse(localStorage.getItem(k)).columns[0].rows[0].tabs[0].module, pad.storage), 'BSB');
     await pad.page.setViewportSize({ width: 1025, height: 730 });
@@ -98,7 +100,7 @@ async function run(engine, admin) {
     assert.deepEqual(desk.calls, ['PUT', 'GET']);
     // Use the reader's reference entry to move to Romans.
     await pad.page.setViewportSize({ width: 1100, height: 810 });
-    const input = pad.page.getByPlaceholder('Reference or keyword — / to focus');
+    const input = pad.page.getByRole('main').getByPlaceholder('Reference or keyword — / to focus');
     await input.fill('Romans 8:20');
     await input.press('Enter'); await input.blur();
     await wait(900);
@@ -115,7 +117,7 @@ async function run(engine, admin) {
 }
 
 (async () => {
-  assert.ok(login.password);
+  assert.ok(baseURL && login.password);
   const admin = await request.newContext({ baseURL });
   const setup = (await (await admin.get('/api/auth/bootstrap-status')).json()).setupRequired;
   assert.ok((await admin.post('/api/auth/' + (setup ? 'bootstrap' : 'login'), { data: login })).ok());
