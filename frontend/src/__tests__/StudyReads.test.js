@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../api/client.js';
-import { startTrace } from '../utils/readerDiagnostics.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -66,20 +65,4 @@ it('never shares completed reads or a pending lookup across a note write', async
   const again = read();
   calls[3].finish(['updated']);
   await expect(again).resolves.toEqual(['updated']);
-});
-
-it('links each study timing to its request without logging private inputs or responses', async () => {
-  const calls = pendingReads();
-  const stop = startTrace();
-  const reads = [api.getCommentary('PRIVATE', 'John 1:1'), api.getScriptureNotes('John 1:1', { details: true })];
-  calls.forEach(c => c.finish([{ body: 'secret' }]));
-  await Promise.all(reads);
-  const report = stop();
-  const starts = report.events.filter(e => e.event === 'study-start');
-  expect(starts.map(e => e.kind)).toEqual(['commentary', 'notes']);
-  starts.forEach(({ seq }, i) => {
-    expect(calls[i].headers['X-Reader-Trace']).toMatch(new RegExp(':' + seq + '$'));
-    expect(report.events).toContainEqual(expect.objectContaining({ seq, event: 'study-end', aborted: false }));
-  });
-  expect(JSON.stringify(report)).not.toMatch(/secret|PRIVATE|John|\/api\//);
 });

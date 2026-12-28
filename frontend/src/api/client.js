@@ -1,5 +1,4 @@
 import { studyRead } from './studyRead.js';
-import { traceToken } from '../utils/readerDiagnostics.js';
 
 const BASE = '/api';
 const passagePath = (module, ref) => `/bible/${encodeURIComponent(module)}/passage?ref=${encodeURIComponent(ref)}`;
@@ -59,17 +58,13 @@ export const api = {
   removeModule: (moduleCode) => request(`/modules/${encodeURIComponent(moduleCode)}`, { method: 'DELETE' }),
 
   // Bible text
-  getPassage: (module, ref, signal, seq) => request(passagePath(module, ref), {
+  getPassage: (module, ref, signal) => request(passagePath(module, ref), {
     signal, priority: signal ? 'high' : 'auto',
-    ...(seq && traceToken && { headers: { 'X-Reader-Trace': traceToken + ':' + seq } }),
   }),
   getLinkedPassage: (module, ref, signal) =>
-    studyRead(request, passagePath(module, ref), 'linked-passage', signal, false, noteVersion),
+    studyRead(request, passagePath(module, ref), signal, false, noteVersion),
   getCommentary: (module, ref, signal, refresh = 0) =>
-    studyRead(request, passagePath(module, ref), 'commentary', signal, false, [noteVersion, refresh]),
-  readerTimings: (token, signal) => request('/bible/reader-timings', {
-    signal, cache: 'no-store', headers: { 'X-Reader-Trace': token },
-  }),
+    studyRead(request, passagePath(module, ref), signal, false, [noteVersion, refresh]),
   comparePassage: (modules, ref) => request('/bible/compare', { method: 'POST', body: JSON.stringify({ modules, ref }) }),
 
   // Search
@@ -94,12 +89,12 @@ export const api = {
     if (q) params.set('q', q);
     const qs = params.toString();
     const path = `/notes${qs ? `?${qs}` : ''}`;
-    return signal ? studyRead(request, path, 'notes-list', signal, Boolean(freestanding), noteVersion) : request(path);
+    return signal ? studyRead(request, path, signal, Boolean(freestanding), noteVersion) : request(path);
   },
   getNote: (id) => request(`/notes/${id}`),
   getScriptureNotes: (reference, { details = false, signal, urgent = false } = {}) => {
     const params = new URLSearchParams(details ? { reference, details: 'true' } : { reference });
-    return studyRead(request, '/notes/scripture?' + params, details ? 'notes' : 'indicators', signal, urgent, noteVersion);
+    return studyRead(request, '/notes/scripture?' + params, signal, urgent, noteVersion);
   },
   createNote: (note) => writeNote('/notes', { method: 'POST', body: JSON.stringify(note) }),
   updateNote: (id, patch) => writeNote(`/notes/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
@@ -163,7 +158,7 @@ export const api = {
   // Strong's / dictionary & lexicon browsing
   getStrongsEntry: (key, signal) => {
     const path = `/strongs/${encodeURIComponent(key)}`;
-    return signal ? studyRead(request, path, 'lexicon', signal, false, noteVersion) : request(path);
+    return signal ? studyRead(request, path, signal, false, noteVersion) : request(path);
   },
   listDictionaryKeys: (module) => request(`/dictionary/${encodeURIComponent(module)}/keys`),
   getDictionaryEntry: (module, key) =>
@@ -193,14 +188,12 @@ export const api = {
   listPersonalCommentaryRefs: (prefix) =>
   request(`/personal-modules/commentary-refs?${new URLSearchParams({ prefix })}`),
   getCommentaryMatches: (reference, signal, urgent = false) =>
-    studyRead(request, '/personal-modules/commentary-matches?' + new URLSearchParams({ reference }),
-      'commentary-matches', signal, urgent, noteVersion),
+    studyRead(request, '/personal-modules/commentary-matches?' + new URLSearchParams({ reference }), signal, urgent, noteVersion),
   getCommentaryEntry: (reference, signal, urgent = false) =>
-    studyRead(request, '/personal-modules/commentary-entry?' + new URLSearchParams({ reference }),
-      'commentary-entry', signal, urgent, noteVersion),
+    studyRead(request, '/personal-modules/commentary-entry?' + new URLSearchParams({ reference }), signal, urgent, noteVersion),
   saveCommentaryNote: ({ reference, title, bodyMd }) =>
     writeNote('/personal-modules/commentary-entry', { method: 'PUT', body: JSON.stringify({ reference, title, bodyMd }) }),
-  listAllCommentaryEntries: signal => studyRead(request, '/personal-modules/entries', 'commentary-list', signal, false, noteVersion),
+  listAllCommentaryEntries: signal => studyRead(request, '/personal-modules/entries', signal, false, noteVersion),
   exportCommentary: async () => {
     const res = await fetch('/api/personal-modules/export');
     if (!res.ok) throw new Error('Export failed');
