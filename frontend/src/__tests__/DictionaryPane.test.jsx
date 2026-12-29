@@ -77,3 +77,18 @@ it('keeps linked dictionaries in reference mode', async () => {
   await screen.findByText('Linked entry');
   expect(api.searchDictionary).not.toHaveBeenCalled();
 });
+
+it('preserves a newer query when drawer navigation arrives late and skips hidden layouts', async () => {
+  const view = render(<DictionaryPane module="one" />);
+  const input = screen.getByRole('combobox');
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: 'love' } });
+  const request = { strong: 'G26' };
+  view.rerender(<DictionaryPane module="one" initialKey={request} />);
+  await screen.findByText('Opened 00026');
+  expect(input).toHaveValue('love');
+  expect(await screen.findByText('Love')).toBeVisible();
+  api.searchDictionary.mockClear();
+  view.rerender(<DictionaryPane module="one" initialKey={{ strong: 'G907' }} active={false} />);
+  expect(api.searchDictionary).not.toHaveBeenCalled();
+});

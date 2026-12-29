@@ -159,8 +159,12 @@ export default function DictionaryPane({ module, active = true, comparison, focu
       if (!request && numbered === false) return;
       if (request && comparison) comparison.current = strong;
       const match = results.find(item => item.strong === strong);
-      if (match) pickKey(match.key, strong);
-      else {
+      // A drawer lookup can arrive after the user has started another search.
+      // Update the entry behind the picker without dismissing their new query.
+      if (match) {
+        setMissing('');
+        setSelectedKey(match.key);
+      } else {
         setMissing(strong);
         setSelectedKey(null);
         setLoadingEntry(false);
@@ -227,6 +231,7 @@ export default function DictionaryPane({ module, active = true, comparison, focu
 
   function pickKey(key, strong) {
     resolving.current?.abort();
+    lastRequest.current = initialKey;
     if (comparison) comparison.current = strong || (/^[GH]\d+$/i.test(key) ? key.toUpperCase() : null);
     setMissing('');
     setSelectedKey(key);
