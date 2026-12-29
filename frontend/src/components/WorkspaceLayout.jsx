@@ -387,9 +387,9 @@ function PaneShell({ col, row, shared, layoutOps, primaryBiblePaneId, isDragging
                 <div key={tab.id} className={tab.id === row.activeTabId ? 'h-full' : 'hidden'}>
                   <DictionaryPane
                     comparison={comparison}
-                    active={tab.id === row.activeTabId}
+                    active={visible && tab.id === row.activeTabId}
                     module={tab.module}
-                    focusedReference={tab.id === row.activeTabId ? linkedReference : null}
+                    focusedReference={visible && tab.id === row.activeTabId ? linkedReference : null}
                     onVerseRefClick={onVerseRefClick}
                     onStrongsClick={onStrongsClick}
                     onOpenInDictionary={openStrongsInDictionary}
