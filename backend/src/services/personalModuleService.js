@@ -4,6 +4,18 @@ import { toOsis, splitOsisSequence } from './referenceParser.js';
 import { matchingNotes, chapterMarkers, uniquePublishedNotes } from './referenceOverlap.mjs';
 import { getMarkdownScripture, renderScriptureMarkdown } from './markdownScripture.js';
 
+// Keep personal searches in PostgreSQL, outside shared dictionary indexes.
+export async function searchPersonalEntries(code, userId, q, offset, take) {
+  await assertOwnsModule(code, userId);
+  const contains = { contains: q.replace(/[\\%_]/g, c => '\\' + c), mode: 'insensitive' };
+  return prisma.personalEntry.findMany({
+    where: { moduleId: extractModuleId(code), key: { not: null },
+      OR: [{ key: contains }, { title: contains }, { body: contains }] },
+    select: { key: true, title: true, body: true },
+    orderBy: [{ key: 'asc' }, { id: 'asc' }], skip: offset, take,
+  });
+}
+
 /**
  * Personal modules are how saved word studies and text-connected
  * conversations become browsable/searchable exactly like real installed

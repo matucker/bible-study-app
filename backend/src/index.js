@@ -1,3 +1,4 @@
+import { refreshDictionaries } from './services/dictionarySearch.js';
 import { startTuckerSync } from './services/tuckerSync.js';
 import { createApp } from './app.js';
 import { config } from './config.js';
@@ -22,6 +23,7 @@ const server = app.listen(config.port, process.env.SCRIPTORIUM_BIND_HOST || unde
       server.once('close', () => sync.close());
     } catch { console.error('Tucker sync unavailable. Check the private socket directory.'); }
   }
+  void refreshDictionaries();
   const stopSword = scheduleCatalogRefresh('SWORD', swordService.refreshCatalog);
   const stopESword = scheduleCatalogRefresh('e-Sword', refreshESwordCatalog);
   server.once('close', () => {
